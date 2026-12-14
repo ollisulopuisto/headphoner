@@ -49,7 +49,8 @@ bool peq_parse(const char *text,Profile *out,char *err,size_t cap) {
             pre=true; continue;
         }
         if(strncasecmp(s,"Filter",6) || (s[6] && !isspace((unsigned char)s[6]))) return bad(err,cap,"Line %u: unsupported directive.",line);
-        char *num=trim(s+6); for(char *t=num;*t;t++) if(!isdigit((unsigned char)*t)) return bad(err,cap,"Line %u: invalid filter number.",line);
+        char *num=trim(s+6); if(!*num) return bad(err,cap,"Line %u: invalid filter number.",line);
+        for(char *t=num;*t;t++) if(!isdigit((unsigned char)*t)) return bad(err,cap,"Line %u: invalid filter number.",line);
         if(n && !strcasecmp(kv[0],"OFF")) continue;
         if(n<2 || strcasecmp(kv[0],"ON") || p.count==PEQ_MAX) return bad(err,cap,"Line %u: expected ON and at most %d enabled bands.",line,PEQ_MAX);
         Band b={.q=.7071067811865476};
