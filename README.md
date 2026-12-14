@@ -1,2 +1,78 @@
-# headphoner
-Auto-apply EQ correction to headphones on Mac
+# Headphoner
+
+Automatic headphone EQ for Mac.
+
+This is the source for the prototype formerly named Jack PEQ (0.3.1). It still builds an app named Jack PEQ so this source matches the delivered prototype and keeps its bundle identity and preferences.
+
+A local, experimental Mac menu-bar app for parametric EQ on the built-in 3.5 mm headphone output. It has ten editable preset names, local PEQ import, manual selection and explicit jack-mode teaching. It does not identify headphone models, and does not collect Wi-Fi or app activity.
+
+## Run on an Apple silicon Mac
+
+Requires macOS 14.2 or later, a supported built-in jack, and a working `DCIDMode` signal. This repo contains source only. Build locally with Apple's current command-line tools:
+
+```sh
+./tests/run.sh
+./build-mac.sh
+open "build/Jack PEQ.app"
+```
+
+The native build script does not install tools, a driver or the app itself, and does not contact any service. To verify the app can see the jack without opening the UI or granting audio access:
+
+```sh
+"build/Jack PEQ.app/Contents/MacOS/Jack PEQ" --jack
+```
+
+## First five minutes
+
+The headphone icon opens the menu. Plain headphones mean bypass; green with an overlapping number means that preset is active. The PEQ menu lists presets directly. Click a named imported preset to choose it, including from bypass. Empty slots are hidden from the dropdown. Open Manage presets to edit, import, or remove files in the ten fixed numbered slots. The checkmark means that preset is processing; a dash means the tap is still checking. Imported presets are unavailable while the built-in headphone jack is inactive.
+
+
+1. Keep the built-in headphone output selected in macOS Sound settings. Plug in directly, keep the first test at a low, comfortable volume, and open Jack PEQ.
+2. Rename a slot (press Return), import a local Equalizer APO/AutoEq parametric `.txt` file, or use `examples/cut-test.txt` to test an audible cut. The example is **not** a headphone correction.
+3. Keep low-volume audio playing when you click **Use**. The app first verifies the tap sees a signal with direct playback still on. Only then does it try to switch to EQ; if the input is silent or the cut-over fails, it stays in or returns to bypass. A first tap start may ask for **System Audio Recording**. That access lets the app process playback in memory; it neither stores nor sends it. If access is denied, check **System Settings > Privacy & Security > Screen & System Audio Recording** before retrying. Do not give it microphone, location or screen capture permission for this prototype.
+4. **Teach jack** associates the current `Low Impedance` or `High Impedance` reading with that slot. It only auto-selects when **Enable EQ** is armed and exactly one taught slot matches. Use **Forget** to remove a mapping. Replacing a slot's PEQ file clears the mapping as a precaution.
+5. **Bypass** stops and removes the tap. Quitting also stops it. After quitting and reopening the app defaults to bypass. On unplug or a route change the manual choice is discarded. If two presets have the same reading, both show `manual only` and you choose either from the menu. Teach conflicting pairs before relying on automatic selection. A low-mode reading cannot identify a particular model if an unknown pair is plugged in. Missing or unsupported modes leave the tap off.
+
+Works with UTF-8 text and `Preamp: -6.0 dB` plus normal `Filter n: ON PK Fc 1000 Hz Gain -4 dB Q 1.0` lines. The prototype supports PK, LS, HS, LP, HP, NO, AP and BP, up to 32 enabled bands. Uses the supplied Q for shelves (defaults to 0.7071 when omitted), not a shelf-slope field. It does not silently approximate unknown syntax or types. Does not import `GraphicEQ`, `Include`, per-channel instructions, or raw convolution data. Presets and the exact imported text are copied to normal local app preferences; no access to the source file is needed after import.
+
+## Optional Terminal logs
+
+Launch the **bundle**, not its inner executable, for logging and normal permission attribution. From this directory:
+
+```sh
+open -n -W --stderr "$(tty)" "./build/Jack PEQ.app" --args --debug
+```
+
+The console contains status and counts, not samples, filenames or audio content. In particular, `output-signal` proves the render callback produced nonzero samples, not that the headphones played them. Do not give Terminal audio permission just for this app.
+
+## What has and has not been tested
+
+The ARM64 source compiled and linked against the macOS SDK. Portable tests checked import, preamp, filter response, left/right isolation, clipping protection and profile selection including collisions and bypass. They ran with address and undefined-behavior sanitizers. A separate short diagnostic reached the built-in headphone output on a Mac. This source import does not claim native playback or AppKit validation of the full app. Apple's process tap and the private aggregate are the Mac-only part; they are not verified merely because a binary links. No CPU or latency result is claimed.
+
+## Native acceptance and measurements
+
+Do these before using EQ as the default for a long session. Keep the headphone off your ears or the volume low if playing a test signal. Keep macOS output and sample rate fixed between paired comparisons.
+
+- **I/O and permissions:** Run `--jack` unplugged and with one headphone pair connected, then try the others and repeat the first. If the mode is unchanged for two pairs, mark them manual-only by teaching both to that mode. Deny system audio access on the first attempt, verify ordinary playback continues or returns, then grant it and retry. If the app reports it cannot exclude itself or an unsupported layout, stay in bypass and report the text.
+- **Quick actual PEQ check:** Import `examples/filter-only-test.txt` into an empty slot. While a steady voice or music is playing at low volume, click **Use**, wait for the status to show EQ rather than Checking, then toggle **Bypass**. The midrange should become hollow and return to normal, without a volume adjustment. This test uses one real PEQ filter and zero preamp gain. Do not use it as a correction preset.
+- **Audio route:** Try both the neutral and cut example. At modest volume, verify the cut is heard and a nominal -6 dB preamp actually reduces level, rather than hearing a parallel dry stream. Use sparse, quiet pulses or an external recording to check no duplicated pulse, echo, feedback or rising gain. The implementation excludes its own Core Audio process and mutes the captured feed only while reading; these properties still need an end-to-end check. Verify bypass, quit, unplug, switching away, sleep/wake, and denied permission/failed start all leave normal direct sound. Repeat with Safari/video and another player. Some sources may not be captured or may use a different route. Test a 20-minute listening run for crackles, dropouts, residual silence, or audio level jumps.
+- **Added latency:** Measure *direct hard bypass* versus *neutral PEQ*, not different headphones or DACs. For a repeatable relative result, play a periodic quiet impulse and record an unchanged physical/reference timing signal and the jack output on a protected, properly attenuated external recorder/interface; have the same recording setup and reference in both cases. Compare median and spread across at least 20 pulses. An audible impression or the device's buffer frames alone is not an end-to-end measurement. The app does not force or modify buffer sizes.
+- **CPU:** With the same content, sample rate and volume, record Activity Monitor CPU for Jack PEQ plus `coreaudiod` in bypass, neutral EQ, and a real multi-band preset. Let playback settle and record at least a minute per state; note peak, typical range, Mac model, OS, sample rate and active filters. Include the short idle test to catch a watchdog false positive.
+
+References: [Apple's Core Audio taps sample](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps.md), [Apple on headphone jack load detection](https://support.apple.com/en-us/108351), [IOKit property access](https://developer.apple.com/documentation/iokit/1514293-ioregistryentrycreatecfproperty), [reported `DCIDMode` field](https://ark.marianposaceanu.com/macbook-headphone-jack-high-impedance-mode).
+
+## 0.2.3 route observation test
+
+The 0.2.2 ZIP remains the baseline. This build observes output, jack/data source and nominal-rate changes, confirms the new route with a second read after about 215 ms, and fails open while it settles. A two-second safety poll remains for missing notifications. The faster audio-health timer only runs while the sensitive route is checking or active. It doesn't re-read IOKit every tick. During bounce, manual selection is dropped; no unverified or ambiguous preset applies. Buffer policy and audio code are unchanged.
+
+For a short A/B, quit each app before starting the other. Use the same Mac, output, volume, 48 kHz and preset. Test unplug/replug, bypass and reselect; compare Activity Monitor CPU/wakeups for Jack PEQ and coreaudiod for one minute in bypass and one minute during the same active playback. Confirm normal output returns and note any slow or missed event. The timer frequency reduction is a code fact, not a CPU, wakeup or latency measurement. True added latency needs a separate reference/loopback measurement.
+
+## 0.3.0 slots and shortcuts
+
+The app keeps the same bundle ID and existing ProfilesV1 store. Slots 1–3 retain their own names, imported text and taught jack mode; 4–10 start empty. The dropdown has only imported presets, numbered by slot. A 10 badge means slot 10; bypass or preflight has no number. Manage presets has compact Presets and Shortcuts tabs.
+
+Global defaults: Control+Option+E toggles EQ; Control+Option+1–9 chooses slots 1–9; Control+Option+0 chooses slot 10. Use Edit (then press the new combo, or Escape to cancel) or Clear. Empty slots do not register a global shortcut; cleared bindings stay cleared on relaunch. If macOS refuses an assigned chord, the menu still works. Recording uses key events only in the settings window while editing, and global handling uses individual registered chords, not keyboard monitoring. No Accessibility or Input Monitoring prompt is expected. Some shortcuts can conflict with VoiceOver or another app.
+
+Native check: confirm the old preset and its jack mapping are still in place. Import a test file into slot 10. In another app use the toggle and slot 10 shortcuts; confirm the numbered badge and Bypass behavior. Then edit or clear one binding and reopen Jack PEQ to confirm the change persists. The source, portable tests and bundle were checked; native global key handling, settings layout and actual audio on this build were not exercised here.
+
+0.3.1 hides the dropdown EQ toggle when the jack reports Unplugged; this does not disarm EQ or change its audio routing.

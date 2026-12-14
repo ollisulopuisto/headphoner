@@ -1,0 +1,4 @@
+# Audible test of a real PEQ band, not a correction for any headphone.
+# No preamp change: compare the midrange with bypass on a steady spoken voice.
+Preamp: 0 dB
+Filter 1: ON PK Fc 1000 Hz Gain -18 dB Q 0.55
