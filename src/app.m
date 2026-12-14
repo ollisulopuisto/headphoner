@@ -4,6 +4,9 @@
 #include "route.h"
 #include "shortcut.h"
 #import <Carbon/Carbon.h>
+#ifdef JP_SPARKLE
+#import <Sparkle/Sparkle.h>
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -30,7 +33,11 @@ static NSButton *JPButton(NSString *s,id target,SEL a) {
     NSButton *b=[NSButton buttonWithTitle:s target:target action:a]; b.bezelStyle=NSBezelStyleRounded; return b;
 }
 
-@interface JackApp : NSObject <NSApplicationDelegate>
+@interface JackApp : NSObject <NSApplicationDelegate
+#ifdef JP_SPARKLE
+, SPUUpdaterDelegate
+#endif
+>
 - (void)hotAction:(unsigned)i pressed:(BOOL)pressed;
 @end
 static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) {
@@ -76,6 +83,10 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     BOOL _held[JP_SHORTCUT_ACTIONS],_hotError[JP_SHORTCUT_ACTIONS];
     NSInteger _recording;
     id _recordMonitor;
+#ifdef JP_SPARKLE
+    SPUStandardUpdaterController *_updates;
+    BOOL _updateAuthorized, _installingUpdate;
+#endif
 }
 - (void)loadPrefs {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
@@ -157,6 +168,9 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)settle:(NSTimer *)timer { (void)timer; _settle=nil; [self observeRoute]; }
 - (void)observeRoute {
     if(_sleeping || _terminating)return;
+#ifdef JP_SPARKLE
+    if(_installingUpdate)return;
+#endif
     AudioDeviceID output=JPDefaultOutput();
     if(output!=_observedOutput) {
         [self watchOutput:_observedOutput add:NO]; _observedOutput=output;
@@ -200,7 +214,14 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _note.lineBreakMode=NSLineBreakByTruncatingTail; [_note.widthAnchor constraintEqualToConstant:550].active=YES;
     _start=JPButton(@"Enable EQ",self,@selector(toggle:)); [_start.widthAnchor constraintGreaterThanOrEqualToConstant:92].active=YES;
     [_headline.widthAnchor constraintLessThanOrEqualToConstant:439].active=YES; _headline.lineBreakMode=NSLineBreakByTruncatingTail;
-    NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[_start,_headline]);
+    NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithArray:@[_start,_headline]];
+#ifdef JP_SPARKLE
+    NSButton *check=JPButton(@"Check for Updates…",self,@selector(checkForUpdates:));
+    check.controlSize=NSControlSizeSmall;
+    [_headline.widthAnchor constraintLessThanOrEqualToConstant:270].active=YES;
+    [controls addObject:check];
+#endif
+    NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,controls);
     for(NSView *v in @[status,_note]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
     NSTabView *tabs=[NSTabView new]; tabs.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:tabs];
     [NSLayoutConstraint activateConstraints:@[[status.topAnchor constraintEqualToAnchor:root.topAnchor constant:9],[status.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:16],
@@ -250,6 +271,34 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
           [stack.leadingAnchor constraintEqualToAnchor:stack.superview.leadingAnchor constant:12]]];
     }
 }
+#ifdef JP_SPARKLE
+- (void)checkForUpdates:(id)sender {
+    if(_terminating || _installingUpdate)return;
+    if(!_updates) {
+        _updates=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO updaterDelegate:self userDriverDelegate:nil];
+        [_updates startUpdater];
+    }
+    if(!_updates.updater.canCheckForUpdates || _updates.updater.sessionInProgress)return;
+    _updateAuthorized=YES;
+    [_updates checkForUpdates:sender]; // Sparkle asks its delegate asynchronously.
+}
+- (BOOL)updater:(SPUUpdater *)updater mayPerformUpdateCheck:(SPUUpdateCheck)check error:(NSError **)error {
+    (void)updater;
+    if(_updateAuthorized && check==SPUUpdateCheckUpdates) { _updateAuthorized=NO; return YES; }
+    if(error) *error=[NSError errorWithDomain:@"Headphoner.ManualUpdates" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Updates are checked only when requested."}];
+    return NO;
+}
+- (void)updater:(SPUUpdater *)updater willInstallUpdate:(SUAppcastItem *)item {
+    (void)updater; (void)item;
+    _installingUpdate=YES; _armed=NO; _manual=-1;
+    [self stopAudio]; [self refresh];
+}
+- (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)check error:(NSError *)error {
+    (void)updater; (void)check;
+    _updateAuthorized=NO;
+    if(error && _installingUpdate) { _installingUpdate=NO; [self observeRoute]; }
+}
+#endif
 - (void)initializeShortcuts {
     _recording=-1;
     NSArray *saved=[NSUserDefaults.standardUserDefaults arrayForKey:@"ShortcutsV1"];
@@ -499,6 +548,9 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(dirty) [self refresh];
 }
 - (void)updateRoute {
+#ifdef JP_SPARKLE
+    if(_installingUpdate) { [self stopAudio]; return; }
+#endif
     BOOL builtin=route_can_play(&_route);
     AudioDeviceID output=_route.candidate.out;
     double hz=_route.candidate.hz;

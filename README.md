@@ -76,3 +76,7 @@ Global defaults: Control+Option+E toggles EQ; Control+Option+1–9 chooses slots
 Native check: confirm the old preset and its jack mapping are still in place. Import a test file into slot 10. In another app use the toggle and slot 10 shortcuts; confirm the numbered badge and Bypass behavior. Then edit or clear one binding and reopen Headphoner to confirm the change persists. The source, portable tests and bundle were checked; native global key handling, settings layout and actual audio on this build were not exercised here.
 
 0.3.1 hides the dropdown EQ toggle when the jack reports Unplugged; this does not disarm EQ or change its audio routing.
+
+### Optional signed updater
+
+The normal local build remains offline and has no updater. For the opt-in release build, see [building and signing Headphoner on your Mac](docs/local-update-build.md). No release or feed is configured by default.

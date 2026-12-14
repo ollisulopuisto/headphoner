@@ -6,13 +6,58 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 if [[ ! -f "$sdk/System/Library/Frameworks/CoreAudio.framework/Headers/AudioHardwareTapping.h" ]]; then
   echo 'This Mac SDK lacks Core Audio taps. Use an SDK from macOS 14.2 or later.' >&2; exit 1
 fi
-app="$PWD/build/Headphoner.app"
+mode=${1:-local}
+if [[ $# -gt 1 || ( "$mode" != local && "$mode" != --with-updater ) ]]; then
+  echo 'Usage: ./build-mac.sh [--with-updater]' >&2; exit 1
+fi
+if [[ "$mode" == --with-updater ]]; then
+  : "${HEADPHONER_SPARKLE_DIR:?Set to the verified official Sparkle 2.11.0 distribution directory}"
+  : "${HEADPHONER_SIGN_IDENTITY:?Set to the local Developer ID Application identity}"
+  : "${HEADPHONER_UPDATE_FEED:?Set to the chosen HTTPS appcast.xml URL}"
+  : "${HEADPHONER_UPDATE_PUBLIC_KEY:?Set to the public Sparkle Ed25519 key only}"
+  [[ "$HEADPHONER_SIGN_IDENTITY" == 'Developer ID Application: '* ]] || { echo 'Updater builds require a Developer ID Application identity.' >&2; exit 1; }
+  [[ "$HEADPHONER_UPDATE_FEED" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[^[:space:]?#]+$ ]] || { echo 'Use an HTTPS feed URL without credentials, query or fragment.' >&2; exit 1; }
+  [[ "$HEADPHONER_UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo 'Expected a base64-encoded 32-byte public key.' >&2; exit 1; }
+  sparkle="$HEADPHONER_SPARKLE_DIR/Sparkle.framework"
+  [[ -f "$sparkle/Versions/B/Sparkle" && -f "$HEADPHONER_SPARKLE_DIR/LICENSE" ]] || { echo 'Sparkle framework/license missing.' >&2; exit 1; }
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$sparkle/Versions/B/Resources/Info.plist")" == '2.11.0' ]] || { echo 'This build expects Sparkle 2.11.0.' >&2; exit 1; }
+  app="$PWD/build/updater/Headphoner.app"
+else
+  app="$PWD/build/Headphoner.app"
+fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/*.png "$app/Contents/Resources/"
-cp Info.plist "$app/Contents/Info.plist"
+plist="$app/Contents/Info.plist"
+cp Info.plist "$plist"
+extra=()
+if [[ "$mode" == --with-updater ]]; then
+  target="$app/Contents/Frameworks/Sparkle.framework"
+  mkdir -p "$app/Contents/Frameworks"
+  # Keep the versioned framework's symlinks and nested code intact.
+  /usr/bin/ditto "$sparkle" "$target"
+  cp "$HEADPHONER_SPARKLE_DIR/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
+  add() { /usr/bin/plutil -insert "$1" "-$2" "$3" "$plist"; }
+  add SUFeedURL string "$HEADPHONER_UPDATE_FEED"
+  add SUPublicEDKey string "$HEADPHONER_UPDATE_PUBLIC_KEY"
+  for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsAutomaticUpdates SUEnableSystemProfiling; do add "$key" bool false; done
+  for key in SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do add "$key" bool true; done
+  extra=(-DJP_SPARKLE -F "$app/Contents/Frameworks" -framework Sparkle -Wl,-rpath,@executable_path/../Frameworks)
+fi
 xcrun --sdk macosx clang -isysroot "$sdk" -mmacosx-version-min=14.2 -std=gnu17 -O2 -Wall -Wextra -Werror \
   -fobjc-arc src/app.m src/engine.m src/peq.c -framework AppKit -framework Foundation -framework CoreAudio \
-  -framework IOKit -framework Carbon -o "$app/Contents/MacOS/Headphoner"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+  -framework IOKit -framework Carbon ${extra[@]+"${extra[@]}"} -o "$app/Contents/MacOS/Headphoner"
+if [[ "$mode" == --with-updater ]]; then
+  sign() { /usr/bin/codesign --force --timestamp --options runtime --sign "$HEADPHONER_SIGN_IDENTITY" "$1"; }
+  base="$target/Versions/B"
+  for component in "$base/Autoupdate" "$base/Updater.app" "$base/XPCServices/Downloader.xpc" "$base/XPCServices/Installer.xpc"; do
+    [[ -e "$component" ]] || { printf 'Missing Sparkle component: %s\n' "$component" >&2; exit 1; }
+    sign "$component"
+  done
+  sign "$base"
+  sign "$app"
+  /usr/bin/codesign --verify --deep --strict "$app"
+else
+  /usr/bin/codesign --force --sign - "$app"
+  /usr/bin/codesign --verify --strict "$app"
+fi
 printf '%s\n' "$app"
