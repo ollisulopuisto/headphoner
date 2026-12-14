@@ -28,10 +28,12 @@ The headphone icon opens the menu. Plain headphones mean bypass; green with an o
 
 
 1. Keep the built-in headphone output selected in macOS Sound settings. Plug in directly, keep the first test at a low, comfortable volume, and open Headphoner.
-2. Rename a slot (press Return), import a local Equalizer APO/AutoEq parametric `.txt` file, or use `examples/cut-test.txt` to test an audible cut. The example is **not** a headphone correction.
+2. Rename a slot (press Return). **Import…** offers three sources: a local Equalizer APO/AutoEq parametric `.txt` file, pasted PEQ text copied from autoeq.app or anywhere else, and the bundled offline OPRA catalog (search by headphone name, then Import). `examples/cut-test.txt` tests an audible cut. The example is **not** a headphone correction.
 3. Keep low-volume audio playing when you click **Use**. The app first verifies the tap sees a signal with direct playback still on. Only then does it try to switch to EQ; if the input is silent or the cut-over fails, it stays in or returns to bypass. A first tap start may ask for **System Audio Recording**. That access lets the app process playback in memory; it neither stores nor sends it. If access is denied, check **System Settings > Privacy & Security > Screen & System Audio Recording** before retrying. Do not give it microphone, location or screen capture permission for this prototype.
 4. **Teach jack** associates the current `Low Impedance` or `High Impedance` reading with that slot. It only auto-selects when **Enable EQ** is armed and exactly one taught slot matches. Use **Forget** to remove a mapping. Replacing a slot's PEQ file clears the mapping as a precaution.
 5. **Bypass** stops and removes the tap. Quitting also stops it. After quitting and reopening the app defaults to bypass. On unplug or a route change the manual choice is discarded. If two presets have the same reading, both show `manual only` and you choose either from the menu. Teach conflicting pairs before relying on automatic selection. A low-mode reading cannot identify a particular model if an unknown pair is plugged in. Missing or unsupported modes leave the tap off.
+
+The bundled catalog is generated from the [OPRA database](https://opra.roon.app) (CC BY-SA 4.0) by `scripts/build-catalog.py`; each entry credits its EQ author and measurement source, and the catalog is distributed under the same license (see `Resources/OPRA-NOTICES.txt`). The catalog ships inside the app and works offline; imported copies stay in local preferences like any other preset.
 
 Works with UTF-8 text and `Preamp: -6.0 dB` plus normal `Filter n: ON PK Fc 1000 Hz Gain -4 dB Q 1.0` lines. The prototype supports PK, LS, HS, LP, HP, NO, AP and BP, up to 32 enabled bands. Uses the supplied Q for shelves (defaults to 0.7071 when omitted), not a shelf-slope field. It does not silently approximate unknown syntax or types. Does not import `GraphicEQ`, `Include`, per-channel instructions, or raw convolution data. Presets and the exact imported text are copied to normal local app preferences; no access to the source file is needed after import.
 
@@ -76,6 +78,10 @@ Global defaults: Control+Option+E toggles EQ; Control+Option+1–9 chooses slots
 Native check: confirm the old preset and its jack mapping are still in place. Import a test file into slot 10. In another app use the toggle and slot 10 shortcuts; confirm the numbered badge and Bypass behavior. Then edit or clear one binding and reopen Headphoner to confirm the change persists. The source, portable tests and bundle were checked; native global key handling, settings layout and actual audio on this build were not exercised here.
 
 0.3.1 hides the dropdown EQ toggle when the jack reports Unplugged; this does not disarm EQ or change its audio routing.
+
+## 0.4.0 catalog and paste import
+
+Each slot's **Import…** now offers three sources: the existing file picker, **Paste Text…** for PEQ text copied straight from autoeq.app (no save-a-file step), and **Search Catalog…**, a bundled offline catalog generated from the [OPRA database](https://opra.roon.app) (CC BY-SA 4.0; attribution in `Resources/OPRA-NOTICES.txt`). Search matches headphone names case-insensitively; importing any source validates the same parser, stores the same local copy and clears a stale taught mapping, exactly like a file import. The catalog ships inside the app and needs no network access. `scripts/build-catalog.py` regenerates it from an OPRA `database_v1.jsonl` when a refresh is wanted. Portable tests validate every bundled catalog entry against the parser and filter builder.
 
 ### Optional signed updater
 

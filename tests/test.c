@@ -1,7 +1,10 @@
 #include "../src/peq.h"
+#include "../src/catalog.h"
 #include "../src/route.h"
 #include "../src/shortcut.h"
 #include <assert.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -85,5 +88,33 @@ int main(void) {
     assert(!jp_valid_shortcut((JPShortcut){true,53,JP_COMMAND}));
     assert(!jp_valid_shortcut((JPShortcut){true,56,JP_COMMAND}));
     shortcut[10]=(JPShortcut){0}; assert(jp_shortcut_conflict(shortcut,0,jp_default_shortcut(10))==-1);
-    puts("PASS: parser, filter response, channel isolation, clipping, preset rules, missed/duplicate route events and watchdog gating");
+    // Catalog: fixture checks plus a full validation of the bundled OPRA catalog.
+    char tmp[256]; snprintf(tmp,sizeof tmp,"%s/catalog-test.XXXXXXXX",(getenv("TMPDIR")?:"/tmp"));
+    int fd=mkstemp(tmp); assert(fd>=0);
+    const char *fixture="# comment\n"
+        "E\tSennheiser HD 650 \u00b7 Measured by oratory1990 \u00b7 AutoEQ\tPreamp: -4.7 dB\\nFilter 1: ON LS Fc 105 Hz Gain 5.2 dB Q 0.7\\nFilter 2: ON PK Fc 177 Hz Gain -2.9 dB Q 0.52\\n\n"
+        "E\tApple AirPods Pro 2 \u00b7 Harman Target \u00b7 Rtings/AutoEQ\tPreamp: -3.4 dB\\nFilter 1: ON PK Fc 88 Hz Gain 2.1 dB Q 0.55\\n\n";
+    assert(write(fd,fixture,strlen(fixture))==(ssize_t)strlen(fixture)); close(fd);
+    Catalog cat; assert(catalog_load(tmp,&cat) && cat.count==2);
+    remove(tmp);
+    size_t hits[8];
+    assert(catalog_search(&cat,"hd 650",hits,8)==1 && hits[0]==0);
+    assert(catalog_search(&cat,"SENNHEISER",hits,8)==1);
+    assert(catalog_search(&cat,"",hits,8)==2 && catalog_search(&cat,"nothing matches this",hits,8)==0); // empty query lists all
+    assert(strstr(cat.entries[0].settings,"Preamp: -4.7 dB\nFilter 1: ON LS"));
+    Profile cp; char cerr[256];
+    for(size_t k=0;k<cat.count;k++) assert(peq_parse(cat.entries[k].settings,&cp,cerr,sizeof cerr));
+    catalog_free(&cat); assert(cat.count==0 && !cat.entries);
+    FILE *bundled=fopen("Resources/opra-catalog.txt","rb");
+    if(bundled) {
+        fclose(bundled);
+        assert(catalog_load("Resources/opra-catalog.txt",&cat) && cat.count>10000);
+        for(size_t k=0;k<cat.count;k++) {
+            if(!peq_parse(cat.entries[k].settings,&cp,cerr,sizeof cerr)) { fprintf(stderr,"catalog %zu: %s\n%s\n",k,cerr,cat.entries[k].display); assert(0); }
+            DSP cd;
+            if(!peq_build(&cp,48000,&cd,cerr,sizeof cerr)) { fprintf(stderr,"catalog %zu build: %s\n%s\n",k,cerr,cat.entries[k].display); assert(0); }
+        }
+        catalog_free(&cat);
+    }
+    puts("PASS: parser, filter response, channel isolation, clipping, preset rules, missed/duplicate route events, watchdog gating and catalog");
 }

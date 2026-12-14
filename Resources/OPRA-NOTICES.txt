@@ -1,0 +1,21 @@
+Headphoner bundled EQ catalog (opra-catalog.txt)
+
+The bundled catalog is generated from the OPRA database
+(https://opra.roon.app, https://github.com/opra-project/opra) by
+scripts/build-catalog.py.
+
+License for the OPRA database (vendor, product and EQ data):
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+"EQ data from OPRA by Roon Labs and contributors (https://opra.roon.app),
+licensed under CC BY-SA 4.0." Each catalog entry credits its EQ author and
+measurement source in its display name (for example
+"Sennheiser HD 650 · Measured by oratory1990 · AutoEQ").
+
+Changes made: entries were converted from OPRA's JSON format to Equalizer
+APO parametric text and re-indexed for offline search. Under the CC BY-SA
+4.0 share-alike condition this converted catalog file is distributed under
+the same license.
+
+The Headphoner application source code is separate from this data and
+remains under its own license.
