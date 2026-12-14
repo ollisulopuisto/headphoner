@@ -29,9 +29,6 @@ env:
 jobs:
   appcast:
     runs-on: macos-15
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}appcast.xml
     steps:
       - name: Pick release
         id: release
@@ -94,5 +91,14 @@ jobs:
         with:
           path: site
 
+  # A separate job, as in GitHub's Pages template: deploy-pages could not
+  # see an artifact uploaded earlier in the same job.
+  deploy:
+    needs: appcast
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}appcast.xml
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
