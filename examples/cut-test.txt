@@ -1,0 +1,3 @@
+# Audible routing test. This is not a headphone correction.
+Preamp: -6.0 dB
+Filter 1: ON PK Fc 1000 Hz Gain -12 dB Q 1.0
