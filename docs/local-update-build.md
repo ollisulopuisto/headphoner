@@ -36,3 +36,23 @@
 - Launch and let it idle: no requests without a click. Click Check for Updates in Manage Presets and confirm only the deliberate check contacts the feed. There is no install until accepted. Try cancel, no update, offline, a valid update and an unsigned/mismatched fixture. Invalid fixtures must never install. Test on a real Mac; a cross-link is not a notarization, Gatekeeper, network or install test.
 - Check and cancel while EQ is playing: those should leave normal audio flow alone. On an approved install/relaunch, verify the tap releases and direct audio survives. Existing local presets and shortcuts should remain because the bundle identifier is unchanged; macOS may ask for System Audio Recording again. Start in bypass after relaunch.
 - Existing local 0.3.1 has no updater. The first signed updater-enabled app needs a manual install; quit the former Jack PEQ app first. This build uses Headphoner for display and executable names but retains the established bundle identifier.
+
+## GitHub Actions release
+
+`.github/workflows/ci.yml` runs the portable tests and the ad-hoc local build on every push and PR. `.github/workflows/release.yml` repeats steps 1–5 on a `macos-15` runner when a `vX.Y.Z` tag matching `CFBundleShortVersionString` is pushed, and attaches the notarized ZIP, its Sparkle signature and SHA-256 to a **draft** release. Running it manually produces only a workflow artifact. Appcast publication stays manual.
+
+Create a `release` environment (Settings > Environments, ideally with required reviewers) and add:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `MACOS_CERT_P12_BASE64` | `base64 -i DeveloperID.p12` of the exported Developer ID Application cert + key |
+| Secret | `MACOS_CERT_PASSWORD` | the .p12 export password |
+| Secret | `ASC_KEY_P8_BASE64` | `base64 -i AuthKey_XXXX.p8` (App Store Connect API key, Developer role) |
+| Secret | `ASC_KEY_ID` | that key's ID |
+| Secret | `ASC_ISSUER_ID` | the App Store Connect issuer ID |
+| Secret | `SPARKLE_ED_PRIVATE_KEY` | output of `bin/generate_keys -x key.txt` (then delete `key.txt`) |
+| Variable | `HEADPHONER_SIGN_IDENTITY` | `Developer ID Application: NAME (TEAMID)` |
+| Variable | `HEADPHONER_UPDATE_FEED` | HTTPS appcast URL |
+| Variable | `HEADPHONER_UPDATE_PUBLIC_KEY` | the Sparkle public key |
+
+Storing the private keys in GitHub is a trade-off against keeping them local only; restrict the environment to tags and required reviewers.
