@@ -3,25 +3,25 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Jack PEQ</string>
+	<string>Headphoner</string>
 	<key>CFBundleExecutable</key>
-	<string>Jack PEQ</string>
+	<string>Headphoner</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.jackpeq.prototype</string>
 	<key>CFBundleName</key>
-	<string>Jack PEQ</string>
+	<string>Headphoner</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.1</string>
+	<string>0.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>11</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.2</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Jack PEQ needs local system audio access to apply your selected EQ to the built-in headphone jack. Audio is not saved or sent anywhere.</string>
+	<string>Headphoner needs local system audio access to apply your selected EQ to the built-in headphone jack. Audio is not saved or sent anywhere.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

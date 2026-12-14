@@ -1,5 +1,5 @@
-#ifndef JACKPEQ_ROUTE_H
-#define JACKPEQ_ROUTE_H
+#ifndef HEADPHONER_ROUTE_H
+#define HEADPHONER_ROUTE_H
 #include "peq.h"
 #include <stdint.h>
 

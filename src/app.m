@@ -4,6 +4,9 @@
 #include "route.h"
 #include "shortcut.h"
 #import <Carbon/Carbon.h>
+#ifdef JP_SPARKLE
+#import <Sparkle/Sparkle.h>
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -30,7 +33,11 @@ static NSButton *JPButton(NSString *s,id target,SEL a) {
     NSButton *b=[NSButton buttonWithTitle:s target:target action:a]; b.bezelStyle=NSBezelStyleRounded; return b;
 }
 
-@interface JackApp : NSObject <NSApplicationDelegate>
+@interface JackApp : NSObject <NSApplicationDelegate
+#ifdef JP_SPARKLE
+, SPUUpdaterDelegate
+#endif
+>
 - (void)hotAction:(unsigned)i pressed:(BOOL)pressed;
 @end
 static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) {
@@ -76,6 +83,10 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     BOOL _held[JP_SHORTCUT_ACTIONS],_hotError[JP_SHORTCUT_ACTIONS];
     NSInteger _recording;
     id _recordMonitor;
+#ifdef JP_SPARKLE
+    SPUStandardUpdaterController *_updates;
+    BOOL _updateAuthorized, _installingUpdate;
+#endif
 }
 - (void)loadPrefs {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
@@ -108,7 +119,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSNotificationCenter *ws=NSWorkspace.sharedWorkspace.notificationCenter;
     [ws addObserver:self selector:@selector(willSleep:) name:NSWorkspaceWillSleepNotification object:nil];
     [ws addObserver:self selector:@selector(didWake:) name:NSWorkspaceDidWakeNotification object:nil];
-    _listenerQueue=dispatch_queue_create("local.jackpeq.route-listeners",DISPATCH_QUEUE_SERIAL);
+    _listenerQueue=dispatch_queue_create("local.headphoner.route-listeners",DISPATCH_QUEUE_SERIAL);
     __weak JackApp *weakSelf=self;
     _routeWatch=^(UInt32 n,const AudioObjectPropertyAddress *events){
         (void)n; (void)events;
@@ -157,6 +168,9 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)settle:(NSTimer *)timer { (void)timer; _settle=nil; [self observeRoute]; }
 - (void)observeRoute {
     if(_sleeping || _terminating)return;
+#ifdef JP_SPARKLE
+    if(_installingUpdate)return;
+#endif
     AudioDeviceID output=JPDefaultOutput();
     if(output!=_observedOutput) {
         [self watchOutput:_observedOutput add:NO]; _observedOutput=output;
@@ -192,7 +206,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)buildWindow {
     _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,587,505)
        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-    _window.title=@"Jack PEQ · Manage presets"; _window.releasedWhenClosed=NO; [_window center];
+    _window.title=@"Headphoner · Manage presets"; _window.releasedWhenClosed=NO; [_window center];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResigned:) name:NSWindowDidResignKeyNotification object:_window];
     NSView *root=_window.contentView;
     _headline=Label(@"Waiting for jack reading",13,NSFontWeightSemibold);
@@ -200,7 +214,14 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _note.lineBreakMode=NSLineBreakByTruncatingTail; [_note.widthAnchor constraintEqualToConstant:550].active=YES;
     _start=JPButton(@"Enable EQ",self,@selector(toggle:)); [_start.widthAnchor constraintGreaterThanOrEqualToConstant:92].active=YES;
     [_headline.widthAnchor constraintLessThanOrEqualToConstant:439].active=YES; _headline.lineBreakMode=NSLineBreakByTruncatingTail;
-    NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[_start,_headline]);
+    NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithArray:@[_start,_headline]];
+#ifdef JP_SPARKLE
+    NSButton *check=JPButton(@"Check for Updates…",self,@selector(checkForUpdates:));
+    check.controlSize=NSControlSizeSmall;
+    [_headline.widthAnchor constraintLessThanOrEqualToConstant:270].active=YES;
+    [controls addObject:check];
+#endif
+    NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,controls);
     for(NSView *v in @[status,_note]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
     NSTabView *tabs=[NSTabView new]; tabs.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:tabs];
     [NSLayoutConstraint activateConstraints:@[[status.topAnchor constraintEqualToAnchor:root.topAnchor constant:9],[status.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:16],
@@ -250,6 +271,34 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
           [stack.leadingAnchor constraintEqualToAnchor:stack.superview.leadingAnchor constant:12]]];
     }
 }
+#ifdef JP_SPARKLE
+- (void)checkForUpdates:(id)sender {
+    if(_terminating || _installingUpdate)return;
+    if(!_updates) {
+        _updates=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO updaterDelegate:self userDriverDelegate:nil];
+        [_updates startUpdater];
+    }
+    if(!_updates.updater.canCheckForUpdates || _updates.updater.sessionInProgress)return;
+    _updateAuthorized=YES;
+    [_updates checkForUpdates:sender]; // Sparkle asks its delegate asynchronously.
+}
+- (BOOL)updater:(SPUUpdater *)updater mayPerformUpdateCheck:(SPUUpdateCheck)check error:(NSError **)error {
+    (void)updater;
+    if(_updateAuthorized && check==SPUUpdateCheckUpdates) { _updateAuthorized=NO; return YES; }
+    if(error) *error=[NSError errorWithDomain:@"Headphoner.ManualUpdates" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Updates are checked only when requested."}];
+    return NO;
+}
+- (void)updater:(SPUUpdater *)updater willInstallUpdate:(SUAppcastItem *)item {
+    (void)updater; (void)item;
+    _installingUpdate=YES; _armed=NO; _manual=-1;
+    [self stopAudio]; [self refresh];
+}
+- (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)check error:(NSError *)error {
+    (void)updater; (void)check;
+    _updateAuthorized=NO;
+    if(error && _installingUpdate) { _installingUpdate=NO; [self observeRoute]; }
+}
+#endif
 - (void)initializeShortcuts {
     _recording=-1;
     NSArray *saved=[NSUserDefaults.standardUserDefaults arrayForKey:@"ShortcutsV1"];
@@ -350,7 +399,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     JPShortcut candidate={true,event.keyCode,mods};
     if((flags&NSEventModifierFlagFunction) && event.keyCode==63) { _shortcutNote.stringValue=@"Use Control, Option, Command or Shift rather than Fn."; return; }
     if(!jp_valid_shortcut(candidate)) { _shortcutNote.stringValue=@"Use a key with Control, Option or Command. Escape cancels."; return; }
-    if(jp_shortcut_conflict(_shortcuts,i,candidate)>=0) { _shortcutNote.stringValue=@"That shortcut is assigned to another action in Jack PEQ."; return; }
+    if(jp_shortcut_conflict(_shortcuts,i,candidate)>=0) { _shortcutNote.stringValue=@"That shortcut is assigned to another action in Headphoner."; return; }
     EventHotKeyRef trial=NULL;
     if([self registerShortcut:i value:candidate target:&trial]!=noErr) { _shortcutNote.stringValue=@"That shortcut is unavailable. The previous binding is unchanged."; return; }
     UnregisterEventHotKey(trial);
@@ -499,6 +548,9 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(dirty) [self refresh];
 }
 - (void)updateRoute {
+#ifdef JP_SPARKLE
+    if(_installingUpdate) { [self stopAudio]; return; }
+#endif
     BOOL builtin=route_can_play(&_route);
     AudioDeviceID output=_route.candidate.out;
     double hz=_route.candidate.hz;
@@ -532,11 +584,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
             NSImageRep *rep=[NSImageRep imageRepWithContentsOfURL:url];
             if(rep) { rep.size=NSMakeSize(width,22); [image addRepresentation:rep]; }
         }
-        if(!image.representations.count) image=[NSImage imageWithSystemSymbolName:@"headphones" accessibilityDescription:@"Jack PEQ"];
+        if(!image.representations.count) image=[NSImage imageWithSystemSymbolName:@"headphones" accessibilityDescription:@"Headphoner"];
         button.image=image;
         _badgeName=name;
     }
-    NSString *label=slot?[NSString stringWithFormat:@"Jack PEQ: EQ active, preset %d, %@",slot,_prefs[_active][@"name"]]:@"Jack PEQ: direct playback, EQ off";
+    NSString *label=slot?[NSString stringWithFormat:@"Headphoner: EQ active, preset %d, %@",slot,_prefs[_active][@"name"]]:@"Headphoner: direct playback, EQ off";
     if(![button.toolTip isEqualToString:label]) { button.toolTip=label; [button setAccessibilityLabel:label]; }
 }
 - (void)refresh {
@@ -581,7 +633,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }
     if(_menu.numberOfItems) [_menu addItem:NSMenuItem.separatorItem];
     [_menu addItemWithTitle:@"Manage presets…" action:@selector(showWindow:) keyEquivalent:@""].target=self;
-    [_menu addItemWithTitle:@"Quit Jack PEQ" action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
+    [_menu addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
 }
 @end
 

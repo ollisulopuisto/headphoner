@@ -1,5 +1,5 @@
-#ifndef JACKPEQ_PEQ_H
-#define JACKPEQ_PEQ_H
+#ifndef HEADPHONER_PEQ_H
+#define HEADPHONER_PEQ_H
 #include <stdbool.h>
 #include <stddef.h>
 #define PEQ_MAX 32
