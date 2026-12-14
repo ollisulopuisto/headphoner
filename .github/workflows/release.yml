@@ -6,6 +6,7 @@ name: Signed release
 on:
   push:
     tags: ['v*']
+    branches: [ci/signed-builds]  # TEMP: remove before merge
   workflow_dispatch:
 
 permissions:
