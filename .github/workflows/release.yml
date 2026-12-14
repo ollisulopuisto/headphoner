@@ -1,0 +1,127 @@
+name: Signed release
+
+# Push a tag vX.Y.Z (matching CFBundleShortVersionString) to build, sign,
+# notarize and attach the app to a *draft* GitHub release.
+# Run manually to do the same without creating a release (artifact only).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SPARKLE_VERSION: '2.11.0'
+  SPARKLE_SHA256: 34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      HEADPHONER_SIGN_IDENTITY: ${{ vars.HEADPHONER_SIGN_IDENTITY }}
+      HEADPHONER_UPDATE_FEED: ${{ vars.HEADPHONER_UPDATE_FEED }}
+      HEADPHONER_UPDATE_PUBLIC_KEY: ${{ vars.HEADPHONER_UPDATE_PUBLIC_KEY }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version
+        id: version
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Info.plist version $version"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Portable tests
+        run: ./tests/run.sh
+
+      - name: Fetch and verify Sparkle
+        run: |
+          dir="$RUNNER_TEMP/sparkle"; mkdir -p "$dir"
+          curl -fsSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$dir"
+          echo "HEADPHONER_SPARKLE_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Import Developer ID certificate and notary credentials
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          export KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          export KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          export CERTIFICATE_PATH="$RUNNER_TEMP/cert.p12"
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          python3 scripts/macos_ci_credentials.py import-certificate
+          rm -f "$CERTIFICATE_PATH"
+          python3 scripts/macos_ci_credentials.py store-notary-credentials
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "$HEADPHONER_SIGN_IDENTITY"
+
+      - name: Build signed app with updater
+        run: ./build-mac.sh --with-updater
+
+      - name: Notarize and staple
+        run: |
+          app=build/updater/Headphoner.app
+          auth=(--keychain-profile headphoner-ci-notary --keychain "$RUNNER_TEMP/build.keychain-db")
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" build/updater/notary-submission.zip
+          xcrun notarytool submit build/updater/notary-submission.zip \
+            "${auth[@]}" --wait --output-format json | tee "$RUNNER_TEMP/notary.json"
+          status=$(jq -r .status "$RUNNER_TEMP/notary.json")
+          if [[ "$status" != Accepted ]]; then
+            id=$(jq -r .id "$RUNNER_TEMP/notary.json")
+            xcrun notarytool log "$id" "${auth[@]}" || true
+            echo "::error::Notarization status: $status"; exit 1
+          fi
+          rm -f build/updater/notary-submission.zip
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          /usr/sbin/spctl --assess --type execute --verbose=2 "$app"
+
+      - name: Package and sign for Sparkle
+        id: package
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          zip="build/updater/Headphoner-$VERSION.zip"
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent build/updater/Headphoner.app "$zip"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" \
+            | "$HEADPHONER_SPARKLE_DIR/bin/sign_update" --ed-key-file - "$zip" > "$zip.sparkle-signature.txt"
+          cat "$zip.sparkle-signature.txt"
+          shasum -a 256 "$zip" > "$zip.sha256"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Headphoner-${{ steps.version.outputs.version }}
+          path: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.zip }}.sparkle-signature.txt
+            ${{ steps.package.outputs.zip }}.sha256
+
+      - name: Create draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Headphoner ${GITHUB_REF_NAME#v}" \
+            --notes "Signed, notarized build. Sparkle: $(cat "$ZIP.sparkle-signature.txt")" \
+            "$ZIP" "$ZIP.sparkle-signature.txt" "$ZIP.sha256"
+
+      - name: Remove keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true

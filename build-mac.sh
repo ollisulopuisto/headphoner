@@ -26,7 +26,7 @@ else
   app="$PWD/build/Headphoner.app"
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp Resources/*.png "$app/Contents/Resources/"
+cp Resources/*.png Resources/Headphoner.icns "$app/Contents/Resources/"
 plist="$app/Contents/Info.plist"
 cp Info.plist "$plist"
 extra=()
