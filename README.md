@@ -77,9 +77,11 @@ Native check: confirm the old preset and its jack mapping are still in place. Im
 
 0.3.1 hides the dropdown EQ toggle when the jack reports Unplugged; this does not disarm EQ or change its audio routing.
 
-## Unreleased: paste import
+## Unreleased: paste import and first-run onboarding
 
 Each slot's **Import…** is now a menu: the existing file picker, or **Paste Text…** for parametric EQ text copied straight from autoeq.app (no save-a-file step). Pasted text goes through the same parser, validation, local preference copy and taught-mapping reset as a file import.
+
+On first launch with no imported presets, a Welcome window offers **Paste Text…**, **Import File…** (both target the first empty slot; existing presets are never overwritten) or **Skip**. EQ stays off until you apply a preset yourself.
 
 ### Optional signed updater
 

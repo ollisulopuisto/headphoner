@@ -92,6 +92,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSInteger _importSlot;
     NSWindow *_pasteWindow;
     NSTextView *_pasteView;
+    NSWindow *_onboardWindow;
 #ifdef JP_SPARKLE
     SPUStandardUpdaterController *_updates;
     BOOL _updateAuthorized, _installingUpdate;
@@ -139,7 +140,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         for(UInt32 i=0;i<n;i++) if(events[i].mSelector==kAudioDevicePropertyJackIsConnected || events[i].mSelector==kAudioDevicePropertyDataSource) { jackEvent=YES; break; }
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf routeEvent:jackEvent]; });
     };
-    [self watchSystem:YES]; [self observeRoute]; [self showWindow:nil];
+    [self watchSystem:YES]; [self observeRoute];
+    BOOL anyReady=NO;
+    for(int i=0;i<PRESET_COUNT;i++) if(_ready[i]) { anyReady=YES; break; }
+    if(!anyReady && ![NSUserDefaults.standardUserDefaults boolForKey:@"OnboardingDoneV1"]) [self showOnboarding:nil];
+    else [self showWindow:nil];
 }
 - (void)watchSystem:(BOOL)add {
     AudioObjectPropertySelector props[]={kAudioHardwarePropertyDefaultOutputDevice,kAudioHardwarePropertyDevices};
@@ -543,6 +548,50 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _importSlot=i;
     _pasteWindow.title=[NSString stringWithFormat:@"Paste PEQ text into preset %ld",(long)i+1];
     [NSApp activateIgnoringOtherApps:YES]; [_pasteWindow makeKeyAndOrderFront:nil]; [_pasteWindow makeFirstResponder:_pasteView];
+}
+- (NSInteger)firstEmptySlot {
+    for(int i=0;i<PRESET_COUNT;i++) if(!_ready[i]) return i;
+    return -1;
+}
+- (void)showOnboarding:(id)sender {
+    (void)sender;
+    if(!_onboardWindow) {
+        _onboardWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,380,196)
+           styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+        _onboardWindow.title=@"Welcome to Headphoner"; _onboardWindow.releasedWhenClosed=NO; [_onboardWindow center];
+        NSTextField *head=Label(@"Find your headphones",15,NSFontWeightSemibold);
+        NSTextField *note=Label(@"Add a correction from autoeq.app to get started. EQ stays off until you apply a preset yourself.",11,NSFontWeightRegular);
+        note.textColor=NSColor.secondaryLabelColor; note.lineBreakMode=NSLineBreakByWordWrapping;
+        [note.widthAnchor constraintEqualToConstant:330].active=YES;
+        NSButton *paste=JPButton(@"Paste Text…",self,@selector(onboardPaste:));
+        NSButton *file=JPButton(@"Import File…",self,@selector(onboardFile:));
+        NSButton *skip=JPButton(@"Skip",self,@selector(onboardSkip:)); skip.controlSize=NSControlSizeSmall;
+        NSStackView *actions=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[skip,paste,file]);
+        NSView *root=_onboardWindow.contentView;
+        for(NSView *v in @[head,note,actions]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
+        [NSLayoutConstraint activateConstraints:@[
+          [head.topAnchor constraintEqualToAnchor:root.topAnchor constant:18],[head.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+          [note.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:8],[note.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+          [actions.topAnchor constraintEqualToAnchor:note.bottomAnchor constant:18],[actions.centerXAnchor constraintEqualToAnchor:root.centerXAnchor]]];
+    }
+    [NSApp activateIgnoringOtherApps:YES]; [_onboardWindow makeKeyAndOrderFront:nil];
+}
+- (void)onboardPaste:(id)sender {
+    (void)sender;
+    NSInteger i=[self firstEmptySlot];
+    [_onboardWindow close]; [self showWindow:nil];
+    if(i>=0) [self showPaste:i];
+}
+- (void)onboardFile:(id)sender {
+    (void)sender;
+    NSInteger i=[self firstEmptySlot];
+    [_onboardWindow close]; [self showWindow:nil];
+    if(i>=0) [self importSlot:i useOnSuccess:NO];
+}
+- (void)onboardSkip:(id)sender {
+    (void)sender;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"OnboardingDoneV1"];
+    [_onboardWindow close]; [self showWindow:nil];
 }
 - (void)pasteCancel:(id)sender { (void)sender; [_pasteWindow close]; }
 - (void)pasteImport:(id)sender {
