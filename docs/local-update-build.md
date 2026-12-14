@@ -39,6 +39,8 @@
 
 ## GitHub Actions release
 
-`.github/workflows/ci.yml` runs the portable tests and the ad-hoc local build on every push and PR. `.github/workflows/release.yml` repeats steps 1–5 on a `macos-15` runner when a `vX.Y.Z` tag matching `CFBundleShortVersionString` is pushed, and attaches the notarized ZIP, its Sparkle signature and SHA-256 to a **draft** release. Running it manually produces only a workflow artifact. Appcast publication stays manual.
+`.github/workflows/ci.yml` runs the portable tests and the ad-hoc local build on every push and PR. `.github/workflows/release.yml` repeats steps 1–5 on a `macos-15` runner when a `vX.Y.Z` tag matching `CFBundleShortVersionString` is pushed, and attaches the notarized ZIP, its Sparkle signature and SHA-256 to a **draft** release. Running it manually produces only a workflow artifact.
+
+Publishing the draft release runs `.github/workflows/appcast.yml`: it downloads the release ZIP, checks its SHA-256, runs Sparkle's `generate_appcast` with `SPARKLE_ED_PRIVATE_KEY` (signing the archive and the feed, with `sparkle:bundleIdentifier`) and deploys `appcast.xml` to GitHub Pages, which serves `HEADPHONER_UPDATE_FEED`. The feed lists only the latest release. Pages must use **GitHub Actions** as its source, and the `github-pages` environment must allow `v*` tags to deploy. To republish an existing release's feed, run the workflow by hand with its tag.
 
 Repository secrets (same names as kuulas, solmu and postilaatikko): `BUILD_CERTIFICATE_BASE64` (base64 of the Developer ID .p12), `P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_PASSWORD` (app-specific password) and `SPARKLE_ED_PRIVATE_KEY` (`bin/generate_keys -x`). Repository variables: `APPLE_TEAM_ID`, `HEADPHONER_SIGN_IDENTITY`, `HEADPHONER_UPDATE_FEED`, `HEADPHONER_UPDATE_PUBLIC_KEY`.
