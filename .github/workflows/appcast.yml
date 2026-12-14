@@ -1,0 +1,97 @@
+name: Publish appcast
+
+# When a release is published (the draft from release.yml made public),
+# build a signed Sparkle appcast for its notarized ZIP and deploy it to
+# GitHub Pages at HEADPHONER_UPDATE_FEED. The feed lists only the latest
+# release: Sparkle never offers a downgrade, so older items add nothing.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (default: latest published release)'
+        required: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  SPARKLE_VERSION: '2.11.0'
+  SPARKLE_SHA256: 34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+
+jobs:
+  appcast:
+    runs-on: macos-15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}appcast.xml
+    steps:
+      - name: Pick release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          tag=${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected tag '$tag'"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch and verify Sparkle
+        run: |
+          dir="$RUNNER_TEMP/sparkle"; mkdir -p "$dir"
+          curl -fsSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$dir"
+          echo "SPARKLE_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Download release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          mkdir -p archives
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir archives \
+            --pattern 'Headphoner-*.zip' --pattern 'Headphoner-*.zip.sha256'
+          # The .sha256 names the CI build path, so compare the hash alone.
+          for sum in archives/*.sha256; do
+            [[ "$(shasum -a 256 "${sum%.sha256}" | cut -d' ' -f1)" == "$(cut -d' ' -f1 "$sum")" ]] \
+              || { echo "::error::Checksum mismatch for ${sum%.sha256}"; exit 1; }
+          done
+          rm archives/*.sha256
+          zips=(archives/*.zip)
+          [[ ${#zips[@]} -eq 1 && -f "${zips[0]}" ]] || { echo '::error::Expected one ZIP in the release'; exit 1; }
+
+      - name: Generate signed appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SPARKLE_DIR/bin/generate_appcast" --ed-key-file - \
+            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
+            --link "https://github.com/$GITHUB_REPOSITORY/releases" \
+            --maximum-versions 1 -o appcast.xml archives
+          feed=archives/appcast.xml
+          cat "$feed"
+          # The app requires a signed feed, a signed archive and its bundle ID.
+          grep -q '<!-- sparkle-signatures:' "$feed" || { echo '::error::Feed is not signed'; exit 1; }
+          grep -q 'sparkle:edSignature=' "$feed" || { echo '::error::Archive is not signed'; exit 1; }
+          grep -q '<sparkle:bundleIdentifier>local.jackpeq.prototype</sparkle:bundleIdentifier>' "$feed" \
+            || { echo '::error::Feed lacks the bundle identifier'; exit 1; }
+          mkdir -p site && cp "$feed" site/appcast.xml
+          printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=https://github.com/%s/releases"><title>Headphoner</title>\n' \
+            "$GITHUB_REPOSITORY" > site/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
