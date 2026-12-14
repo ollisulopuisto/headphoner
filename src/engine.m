@@ -14,7 +14,7 @@ static bool debug;
 void JPSetDebug(bool enabled) {debug=enabled;}
 void JPDebug(const char *fmt, ...) {
     if(!debug) return;
-    va_list ap; va_start(ap,fmt); fputs("[Jack PEQ] ",stderr); vfprintf(stderr,fmt,ap); va_end(ap); fputc('\n',stderr); fflush(stderr);
+    va_list ap; va_start(ap,fmt); fputs("[Headphoner] ",stderr); vfprintf(stderr,fmt,ap); va_end(ap); fputc('\n',stderr); fflush(stderr);
 }
 
 static AudioObjectPropertyAddress address(AudioObjectPropertySelector selector,AudioObjectPropertyScope scope) {
@@ -174,9 +174,9 @@ static BOOL fail(NSString **error,NSString *message,OSStatus status) {
     pid_t pid=getpid(); AudioObjectID own=0; UInt32 size=sizeof own;
     AudioObjectPropertyAddress pa=address(kAudioHardwarePropertyTranslatePIDToProcessObject,kAudioObjectPropertyScopeGlobal);
     OSStatus s=AudioObjectGetPropertyData(kAudioObjectSystemObject,&pa,sizeof pid,&pid,&size,&own);
-    if(s || !own || own==kAudioObjectUnknown) return fail(err,@"Could not exclude Jack PEQ from the tap. No audio was rerouted.",s);
+    if(s || !own || own==kAudioObjectUnknown) return fail(err,@"Could not exclude Headphoner from the tap. No audio was rerouted.",s);
     CATapDescription *desc=[[CATapDescription alloc] initExcludingProcesses:@[@(own)] andDeviceUID:uid withStream:0];
-    desc.exclusive=YES; desc.name=@"Jack PEQ audio"; desc.privateTap=YES; desc.muteBehavior=CATapUnmuted;
+    desc.exclusive=YES; desc.name=@"Headphoner audio"; desc.privateTap=YES; desc.muteBehavior=CATapUnmuted;
     _desc=desc;
     s=AudioHardwareCreateProcessTap(desc,&_tap);
     JPDebug("capture tap (unmuted), excluding process object=%u => %d tap=%u",own,(int)s,_tap);
@@ -195,7 +195,7 @@ static BOOL fail(NSString **error,NSString *message,OSStatus status) {
     atomic_store(&_rt.inFrames,0); atomic_store(&_rt.outFrames,0); atomic_store(&_rt.inBuffers,0); atomic_store(&_rt.outBuffers,0);
     _rt.fade=0; _rt.step=1.0f/(float)(rate*.012);
     NSDictionary *config=@{
-      @kAudioAggregateDeviceNameKey:@"Jack PEQ (private)", @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
+      @kAudioAggregateDeviceNameKey:@"Headphoner (private)", @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
       @kAudioAggregateDeviceMainSubDeviceKey:uid, @kAudioAggregateDeviceIsPrivateKey:@YES,
       @kAudioAggregateDeviceIsStackedKey:@NO, @kAudioAggregateDeviceTapAutoStartKey:@NO,
       @kAudioAggregateDeviceSubDeviceListKey:@[@{@kAudioSubDeviceUIDKey:uid}],

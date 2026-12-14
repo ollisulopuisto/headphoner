@@ -1,5 +1,5 @@
-#ifndef JACKPEQ_SHORTCUT_H
-#define JACKPEQ_SHORTCUT_H
+#ifndef HEADPHONER_SHORTCUT_H
+#define HEADPHONER_SHORTCUT_H
 #include <stdbool.h>
 #include <stdint.h>
 #define JP_SHORTCUT_ACTIONS 11

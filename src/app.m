@@ -108,7 +108,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSNotificationCenter *ws=NSWorkspace.sharedWorkspace.notificationCenter;
     [ws addObserver:self selector:@selector(willSleep:) name:NSWorkspaceWillSleepNotification object:nil];
     [ws addObserver:self selector:@selector(didWake:) name:NSWorkspaceDidWakeNotification object:nil];
-    _listenerQueue=dispatch_queue_create("local.jackpeq.route-listeners",DISPATCH_QUEUE_SERIAL);
+    _listenerQueue=dispatch_queue_create("local.headphoner.route-listeners",DISPATCH_QUEUE_SERIAL);
     __weak JackApp *weakSelf=self;
     _routeWatch=^(UInt32 n,const AudioObjectPropertyAddress *events){
         (void)n; (void)events;
@@ -192,7 +192,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)buildWindow {
     _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,587,505)
        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-    _window.title=@"Jack PEQ · Manage presets"; _window.releasedWhenClosed=NO; [_window center];
+    _window.title=@"Headphoner · Manage presets"; _window.releasedWhenClosed=NO; [_window center];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResigned:) name:NSWindowDidResignKeyNotification object:_window];
     NSView *root=_window.contentView;
     _headline=Label(@"Waiting for jack reading",13,NSFontWeightSemibold);
@@ -350,7 +350,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     JPShortcut candidate={true,event.keyCode,mods};
     if((flags&NSEventModifierFlagFunction) && event.keyCode==63) { _shortcutNote.stringValue=@"Use Control, Option, Command or Shift rather than Fn."; return; }
     if(!jp_valid_shortcut(candidate)) { _shortcutNote.stringValue=@"Use a key with Control, Option or Command. Escape cancels."; return; }
-    if(jp_shortcut_conflict(_shortcuts,i,candidate)>=0) { _shortcutNote.stringValue=@"That shortcut is assigned to another action in Jack PEQ."; return; }
+    if(jp_shortcut_conflict(_shortcuts,i,candidate)>=0) { _shortcutNote.stringValue=@"That shortcut is assigned to another action in Headphoner."; return; }
     EventHotKeyRef trial=NULL;
     if([self registerShortcut:i value:candidate target:&trial]!=noErr) { _shortcutNote.stringValue=@"That shortcut is unavailable. The previous binding is unchanged."; return; }
     UnregisterEventHotKey(trial);
@@ -532,11 +532,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
             NSImageRep *rep=[NSImageRep imageRepWithContentsOfURL:url];
             if(rep) { rep.size=NSMakeSize(width,22); [image addRepresentation:rep]; }
         }
-        if(!image.representations.count) image=[NSImage imageWithSystemSymbolName:@"headphones" accessibilityDescription:@"Jack PEQ"];
+        if(!image.representations.count) image=[NSImage imageWithSystemSymbolName:@"headphones" accessibilityDescription:@"Headphoner"];
         button.image=image;
         _badgeName=name;
     }
-    NSString *label=slot?[NSString stringWithFormat:@"Jack PEQ: EQ active, preset %d, %@",slot,_prefs[_active][@"name"]]:@"Jack PEQ: direct playback, EQ off";
+    NSString *label=slot?[NSString stringWithFormat:@"Headphoner: EQ active, preset %d, %@",slot,_prefs[_active][@"name"]]:@"Headphoner: direct playback, EQ off";
     if(![button.toolTip isEqualToString:label]) { button.toolTip=label; [button setAccessibilityLabel:label]; }
 }
 - (void)refresh {
@@ -581,7 +581,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }
     if(_menu.numberOfItems) [_menu addItem:NSMenuItem.separatorItem];
     [_menu addItemWithTitle:@"Manage presets…" action:@selector(showWindow:) keyEquivalent:@""].target=self;
-    [_menu addItemWithTitle:@"Quit Jack PEQ" action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
+    [_menu addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
 }
 @end
 
