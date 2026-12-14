@@ -246,7 +246,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 #ifdef JP_SPARKLE
     NSButton *check=JPButton(@"Check for Updates…",self,@selector(checkForUpdates:));
     check.controlSize=NSControlSizeSmall;
-    [_headline.widthAnchor constraintLessThanOrEqualToConstant:400].active=YES;
+    [_headline.widthAnchor constraintLessThanOrEqualToConstant:490].active=YES;
     [controls addObject:check];
 #endif
     NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,controls);
