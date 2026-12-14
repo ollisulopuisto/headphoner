@@ -232,14 +232,14 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSApp.mainMenu=bar; NSApp.windowsMenu=win;
 }
 - (void)buildWindow {
-    _window=[[JPWindow alloc] initWithContentRect:NSMakeRect(0,0,700,560)
+    _window=[[JPWindow alloc] initWithContentRect:NSMakeRect(0,0,760,470)
        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     _window.title=@"Headphoner · Manage Presets"; _window.releasedWhenClosed=NO; [_window center];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResigned:) name:NSWindowDidResignKeyNotification object:_window];
     NSView *root=_window.contentView;
     _headline=Label(@"Waiting for jack reading",SelkeaTextLg,NSFontWeightSemibold);
     _note=Label(@"",SelkeaTextXs,NSFontWeightRegular); _note.textColor=NSColor.secondaryLabelColor;
-    _note.lineBreakMode=NSLineBreakByTruncatingTail; [_note.widthAnchor constraintEqualToConstant:668].active=YES;
+    _note.lineBreakMode=NSLineBreakByTruncatingTail; [_note.widthAnchor constraintEqualToConstant:728].active=YES;
     _start=JPButton(@"Enable EQ",self,@selector(toggle:)); [_start.widthAnchor constraintGreaterThanOrEqualToConstant:92].active=YES;
     [_headline.widthAnchor constraintLessThanOrEqualToConstant:540].active=YES; _headline.lineBreakMode=NSLineBreakByTruncatingTail;
     NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithArray:@[_start,_headline]];
@@ -275,7 +275,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         for(NSButton *b in @[imp,_choose[i],_teach[i],_forget[i],_remove[i]]) { b.font=[NSFont systemFontOfSize:SelkeaTextSm]; }
         _info[i]=Label(@"No PEQ file",SelkeaTextXs,NSFontWeightRegular);
         _info[i].textColor=NSColor.secondaryLabelColor; _info[i].lineBreakMode=NSLineBreakByTruncatingMiddle;
-        [_info[i].widthAnchor constraintEqualToConstant:100].active=YES;
+        [_info[i].widthAnchor constraintEqualToConstant:200].active=YES;
         [rows addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace2,@[num,_name[i],imp,_choose[i],_teach[i],_forget[i],_remove[i],_info[i]])];
     }
     NSTextField *foot=Label(@"Only a unique taught match auto-switches. Otherwise pick a preset or stay in bypass.",SelkeaTextXs,NSFontWeightRegular);
