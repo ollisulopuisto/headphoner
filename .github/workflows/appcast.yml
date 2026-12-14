@@ -78,7 +78,8 @@ jobs:
             --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
             --link "https://github.com/$GITHUB_REPOSITORY/releases" \
             --maximum-versions 1 -o appcast.xml archives
-          feed=archives/appcast.xml
+          # -o is relative to the working directory, not the archives directory.
+          feed=appcast.xml
           cat "$feed"
           # The app requires a signed feed, a signed archive and its bundle ID.
           grep -q '<!-- sparkle-signatures:' "$feed" || { echo '::error::Feed is not signed'; exit 1; }
