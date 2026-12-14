@@ -99,20 +99,22 @@ bool peq_build(const Profile *p,double rate,DSP *out,char *err,size_t cap) {
     }
     *out=d; return true;
 }
-static inline float channel(DSP *d,unsigned ch,float x) {
-    x=isfinite(x)?x*d->preamp:0;
-    for(size_t i=0;i<d->count;i++) {
-        Coeff c=d->co[i]; float *z=d->z[ch][i];
-        float y=c.b0*x+z[0]; z[0]=c.b1*x-c.a1*y+z[1]; z[1]=c.b2*x-c.a2*y;
-        if(!isfinite(y) || !isfinite(z[0]) || !isfinite(z[1])) { z[0]=z[1]=0; y=0; }
-        if(fabsf(z[0])<1e-20f) z[0]=0;
-        if(fabsf(z[1])<1e-20f) z[1]=0;
-        x=y;
-    }
-    return x;
+static inline float apply_band(Coeff c,float z[2],float x) {
+    float y=c.b0*x+z[0]; z[0]=c.b1*x-c.a1*y+z[1]; z[1]=c.b2*x-c.a2*y;
+    if(!isfinite(y) || !isfinite(z[0]) || !isfinite(z[1])) { z[0]=z[1]=0; y=0; }
+    if(fabsf(z[0])<1e-20f) z[0]=0;
+    if(fabsf(z[1])<1e-20f) z[1]=0;
+    return y;
 }
 void peq_frame(DSP *d,float *l,float *r) {
-    float a=channel(d,0,*l), b=channel(d,1,*r), peak=fmaxf(fabsf(a),fabsf(b));
+    float a=isfinite(*l)?*l*d->preamp:0, b=isfinite(*r)?*r*d->preamp:0;
+    // Both channels use the same coefficients but keep separate filter history.
+    for(size_t i=0;i<d->count;i++) {
+        Coeff c=d->co[i];
+        a=apply_band(c,d->z[0][i],a);
+        b=apply_band(c,d->z[1][i],b);
+    }
+    float peak=fmaxf(fabsf(a),fabsf(b));
     if(peak>1) {a/=peak;b/=peak;}
     *l=a;*r=b;
 }

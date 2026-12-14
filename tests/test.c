@@ -37,6 +37,18 @@ int main(void) {
     assert(ratio(build("Filter 1: ON NO Fc 1000 Hz Q 1.1",48000),1000)<-65);
     assert(fabsf(ratio(build("Filter 1: ON AP Fc 1000 Hz Q 0.7",48000),1000))<.01);
     assert(fabsf(ratio(build("Filter 1: ON BP Fc 1000 Hz Q 0.7",48000),1000))<.01);
+    // Simultaneous stereo input must match running each channel alone.
+    DSP stereo=build("Filter 1: ON PK Fc 900 Hz Gain -6 dB Q 1\n"
+                     "Filter 2: ON LS Fc 200 Hz Gain 4 dB Q 0.71",48000);
+    DSP left=stereo, right=stereo;
+    for(int i=0;i<2048;i++) {
+        float a=(i%37-18)*.01f, b=(i%53-26)*.01f;
+        float expectedL=a, expectedR=b, silentR=0, silentL=0;
+        peq_frame(&stereo,&a,&b);
+        peq_frame(&left,&expectedL,&silentR);
+        peq_frame(&right,&silentL,&expectedR);
+        assert(a==expectedL && b==expectedR && silentL==0 && silentR==0);
+    }
     d=build("Preamp: +12 dB",48000); float l=1,r=-.5; peq_frame(&d,&l,&r); assert(l==1 && r==-.5f);
     l=NAN; r=0; peq_frame(&d,&l,&r); assert(l==0 && r==0);
     assert(jack_mode("Unplugged")==JACK_EMPTY && jack_mode("Low Impedance")==JACK_LOW && jack_mode("High Impedance")==JACK_HIGH);
