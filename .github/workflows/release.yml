@@ -22,11 +22,11 @@ env:
 jobs:
   release:
     runs-on: macos-15
-    environment: release
     env:
       HEADPHONER_SIGN_IDENTITY: ${{ vars.HEADPHONER_SIGN_IDENTITY }}
       HEADPHONER_UPDATE_FEED: ${{ vars.HEADPHONER_UPDATE_FEED }}
       HEADPHONER_UPDATE_PUBLIC_KEY: ${{ vars.HEADPHONER_UPDATE_PUBLIC_KEY }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -51,46 +51,39 @@ jobs:
           tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$dir"
           echo "HEADPHONER_SPARKLE_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Import Developer ID certificate
+      - name: Import Developer ID certificate and notary credentials
         env:
-          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          kc="$RUNNER_TEMP/build.keychain-db"
-          kc_pw=$(openssl rand -base64 24)
-          security create-keychain -p "$kc_pw" "$kc"
-          security set-keychain-settings -lut 3600 "$kc"
-          security unlock-keychain -p "$kc_pw" "$kc"
-          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
-          rm -f "$RUNNER_TEMP/cert.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pw" "$kc" >/dev/null
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-          security find-identity -v -p codesigning "$kc" | grep -F "$HEADPHONER_SIGN_IDENTITY"
+          export KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          export KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          export CERTIFICATE_PATH="$RUNNER_TEMP/cert.p12"
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          python3 scripts/macos_ci_credentials.py import-certificate
+          rm -f "$CERTIFICATE_PATH"
+          python3 scripts/macos_ci_credentials.py store-notary-credentials
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "$HEADPHONER_SIGN_IDENTITY"
 
       - name: Build signed app with updater
         run: ./build-mac.sh --with-updater
 
       - name: Notarize and staple
-        env:
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           app=build/updater/Headphoner.app
-          key="$RUNNER_TEMP/asc.p8"
-          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$key"
+          auth=(--keychain-profile headphoner-ci-notary --keychain "$RUNNER_TEMP/build.keychain-db")
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" build/updater/notary-submission.zip
           xcrun notarytool submit build/updater/notary-submission.zip \
-            --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
-            --wait --output-format json | tee "$RUNNER_TEMP/notary.json"
+            "${auth[@]}" --wait --output-format json | tee "$RUNNER_TEMP/notary.json"
           status=$(jq -r .status "$RUNNER_TEMP/notary.json")
           if [[ "$status" != Accepted ]]; then
             id=$(jq -r .id "$RUNNER_TEMP/notary.json")
-            xcrun notarytool log "$id" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+            xcrun notarytool log "$id" "${auth[@]}" || true
             echo "::error::Notarization status: $status"; exit 1
           fi
-          rm -f "$key" build/updater/notary-submission.zip
+          rm -f build/updater/notary-submission.zip
           xcrun stapler staple "$app"
           xcrun stapler validate "$app"
           /usr/bin/codesign --verify --deep --strict "$app"

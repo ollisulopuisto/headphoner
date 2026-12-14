@@ -6,6 +6,8 @@
 	<string>Headphoner</string>
 	<key>CFBundleExecutable</key>
 	<string>Headphoner</string>
+	<key>CFBundleIconFile</key>
+	<string>Headphoner.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.jackpeq.prototype</string>
 	<key>CFBundleName</key>

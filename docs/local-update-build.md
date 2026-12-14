@@ -41,18 +41,4 @@
 
 `.github/workflows/ci.yml` runs the portable tests and the ad-hoc local build on every push and PR. `.github/workflows/release.yml` repeats steps 1–5 on a `macos-15` runner when a `vX.Y.Z` tag matching `CFBundleShortVersionString` is pushed, and attaches the notarized ZIP, its Sparkle signature and SHA-256 to a **draft** release. Running it manually produces only a workflow artifact. Appcast publication stays manual.
 
-Create a `release` environment (Settings > Environments, ideally with required reviewers) and add:
-
-| Kind | Name | Value |
-| --- | --- | --- |
-| Secret | `MACOS_CERT_P12_BASE64` | `base64 -i DeveloperID.p12` of the exported Developer ID Application cert + key |
-| Secret | `MACOS_CERT_PASSWORD` | the .p12 export password |
-| Secret | `ASC_KEY_P8_BASE64` | `base64 -i AuthKey_XXXX.p8` (App Store Connect API key, Developer role) |
-| Secret | `ASC_KEY_ID` | that key's ID |
-| Secret | `ASC_ISSUER_ID` | the App Store Connect issuer ID |
-| Secret | `SPARKLE_ED_PRIVATE_KEY` | output of `bin/generate_keys -x key.txt` (then delete `key.txt`) |
-| Variable | `HEADPHONER_SIGN_IDENTITY` | `Developer ID Application: NAME (TEAMID)` |
-| Variable | `HEADPHONER_UPDATE_FEED` | HTTPS appcast URL |
-| Variable | `HEADPHONER_UPDATE_PUBLIC_KEY` | the Sparkle public key |
-
-Storing the private keys in GitHub is a trade-off against keeping them local only; restrict the environment to tags and required reviewers.
+Repository secrets (same names as kuulas, solmu and postilaatikko): `BUILD_CERTIFICATE_BASE64` (base64 of the Developer ID .p12), `P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_PASSWORD` (app-specific password) and `SPARKLE_ED_PRIVATE_KEY` (`bin/generate_keys -x`). Repository variables: `APPLE_TEAM_ID`, `HEADPHONER_SIGN_IDENTITY`, `HEADPHONER_UPDATE_FEED`, `HEADPHONER_UPDATE_PUBLIC_KEY`.
