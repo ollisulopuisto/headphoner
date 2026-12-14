@@ -3,6 +3,7 @@
 #import "engine.h"
 #include "route.h"
 #include "shortcut.h"
+#include "selkea.h"
 #import <Carbon/Carbon.h>
 #ifdef JP_SPARKLE
 #import <Sparkle/Sparkle.h>
@@ -24,6 +25,11 @@ static NSTextField *Label(NSString *str, CGFloat size, NSFontWeight weight) {
     x.font=[NSFont systemFontOfSize:size weight:weight];
     return x;
 }
+@interface JPWindow : NSWindow
+@end
+@implementation JPWindow
+- (void)cancelOperation:(id)sender { (void)sender; [self performClose:nil]; }
+@end
 static NSStackView *Stack(NSUserInterfaceLayoutOrientation axis, CGFloat spacing, NSArray<NSView *> *views) {
     NSStackView *x=[NSStackView stackViewWithViews:views]; x.orientation=axis; x.spacing=spacing;
     x.alignment=axis==NSUserInterfaceLayoutOrientationVertical ? NSLayoutAttributeLeading : NSLayoutAttributeCenterY;
@@ -108,7 +114,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     (void)n;
     _engine=[JPEngine new]; _manual=_active=-1;
-    [self loadPrefs]; [self buildWindow]; [self initializeShortcuts];
+    [self loadPrefs]; [self buildMainMenu]; [self buildWindow]; [self initializeShortcuts];
     _item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     _item.button.title=@""; _item.button.imagePosition=NSImageOnly;
     _menu=[NSMenu new]; _menu.autoenablesItems=NO; _item.menu=_menu;
@@ -203,72 +209,94 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         [NSRunLoop.mainRunLoop addTimer:_settle forMode:NSRunLoopCommonModes];
     }
 }
+- (void)buildMainMenu {
+    NSMenu *bar=[NSMenu new],*app=[NSMenu new],*edit=[[NSMenu alloc] initWithTitle:@"Edit"],*win=[[NSMenu alloc] initWithTitle:@"Window"];
+    [app addItemWithTitle:@"About Headphoner" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:@"Settings…" action:@selector(showWindow:) keyEquivalent:@","].target=self;
+    [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:@"Hide Headphoner" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"].keyEquivalentModifierMask=NSEventModifierFlagOption|NSEventModifierFlagCommand;
+    [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@"q"];
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [win addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    [win addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    for(NSMenu *m in @[app,edit,win]) [bar addItemWithTitle:m.title action:NULL keyEquivalent:@""].submenu=m;
+    NSApp.mainMenu=bar; NSApp.windowsMenu=win;
+}
 - (void)buildWindow {
-    _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,587,505)
+    _window=[[JPWindow alloc] initWithContentRect:NSMakeRect(0,0,760,470)
        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-    _window.title=@"Headphoner · Manage presets"; _window.releasedWhenClosed=NO; [_window center];
+    _window.title=@"Headphoner · Manage Presets"; _window.releasedWhenClosed=NO; [_window center];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResigned:) name:NSWindowDidResignKeyNotification object:_window];
     NSView *root=_window.contentView;
-    _headline=Label(@"Waiting for jack reading",13,NSFontWeightSemibold);
-    _note=Label(@"",11,NSFontWeightRegular); _note.textColor=NSColor.secondaryLabelColor;
-    _note.lineBreakMode=NSLineBreakByTruncatingTail; [_note.widthAnchor constraintEqualToConstant:550].active=YES;
+    _headline=Label(@"Waiting for jack reading",SelkeaTextLg,NSFontWeightSemibold);
+    _note=Label(@"",SelkeaTextXs,NSFontWeightRegular); _note.textColor=NSColor.secondaryLabelColor;
+    _note.lineBreakMode=NSLineBreakByTruncatingTail; [_note.widthAnchor constraintEqualToConstant:728].active=YES;
     _start=JPButton(@"Enable EQ",self,@selector(toggle:)); [_start.widthAnchor constraintGreaterThanOrEqualToConstant:92].active=YES;
-    [_headline.widthAnchor constraintLessThanOrEqualToConstant:439].active=YES; _headline.lineBreakMode=NSLineBreakByTruncatingTail;
+    [_headline.widthAnchor constraintLessThanOrEqualToConstant:540].active=YES; _headline.lineBreakMode=NSLineBreakByTruncatingTail;
     NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithArray:@[_start,_headline]];
 #ifdef JP_SPARKLE
     NSButton *check=JPButton(@"Check for Updates…",self,@selector(checkForUpdates:));
     check.controlSize=NSControlSizeSmall;
-    [_headline.widthAnchor constraintLessThanOrEqualToConstant:270].active=YES;
+    [_headline.widthAnchor constraintLessThanOrEqualToConstant:400].active=YES;
     [controls addObject:check];
 #endif
-    NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,controls);
+    NSStackView *status=Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,controls);
     for(NSView *v in @[status,_note]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
     NSTabView *tabs=[NSTabView new]; tabs.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:tabs];
-    [NSLayoutConstraint activateConstraints:@[[status.topAnchor constraintEqualToAnchor:root.topAnchor constant:9],[status.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:16],
-      [_note.topAnchor constraintEqualToAnchor:status.bottomAnchor constant:2],[_note.leadingAnchor constraintEqualToAnchor:status.leadingAnchor],
-      [tabs.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:5],[tabs.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:9],
-      [tabs.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-9],[tabs.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-9]]];
+    [NSLayoutConstraint activateConstraints:@[[status.topAnchor constraintEqualToAnchor:root.topAnchor constant:SelkeaSpace5],[status.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace6],
+      [_note.topAnchor constraintEqualToAnchor:status.bottomAnchor constant:SelkeaSpace2],[_note.leadingAnchor constraintEqualToAnchor:status.leadingAnchor],
+      [tabs.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:SelkeaSpace4],[tabs.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace5],
+      [tabs.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-SelkeaSpace5],[tabs.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-SelkeaSpace5]]];
     NSView *presets=[NSView new],*keys=[NSView new];
     NSTabViewItem *pi=[[NSTabViewItem alloc] initWithIdentifier:@"presets"]; pi.label=@"Presets"; pi.view=presets; [tabs addTabViewItem:pi];
     NSTabViewItem *ki=[[NSTabViewItem alloc] initWithIdentifier:@"shortcuts"]; ki.label=@"Shortcuts"; ki.view=keys; [tabs addTabViewItem:ki];
     NSMutableArray *rows=[NSMutableArray array],*bindings=[NSMutableArray array];
     for(int i=0;i<PRESET_COUNT;i++) {
-        NSTextField *num=Label([NSString stringWithFormat:@"%d",i+1],11,NSFontWeightSemibold); num.alignment=NSTextAlignmentRight;
-        [num.widthAnchor constraintEqualToConstant:18].active=YES;
+        NSTextField *num=Label([NSString stringWithFormat:@"%d",i+1],SelkeaTextSm,NSFontWeightMedium); num.alignment=NSTextAlignmentRight;
+        [num.widthAnchor constraintEqualToConstant:20].active=YES;
         _name[i]=[NSTextField textFieldWithString:_prefs[i][@"name"]];
         _name[i].target=self; _name[i].action=@selector(rename:); _name[i].tag=i;
-        _name[i].controlSize=NSControlSizeSmall; _name[i].font=[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
-        [_name[i].widthAnchor constraintEqualToConstant:110].active=YES;
+        _name[i].font=[NSFont systemFontOfSize:SelkeaTextSm weight:NSFontWeightMedium];
+        [_name[i].widthAnchor constraintEqualToConstant:128].active=YES;
         NSButton *imp=JPButton(@"Import…",self,@selector(importFile:)); imp.tag=i;
         _choose[i]=JPButton(@"Use",self,@selector(choose:)); _choose[i].tag=i;
         _teach[i]=JPButton(@"Teach",self,@selector(teach:)); _teach[i].tag=i;
         _forget[i]=JPButton(@"Forget",self,@selector(forget:)); _forget[i].tag=i;
         _remove[i]=JPButton(@"Remove",self,@selector(removePreset:)); _remove[i].tag=i;
-        for(NSButton *b in @[imp,_choose[i],_teach[i],_forget[i],_remove[i]]) { b.controlSize=NSControlSizeSmall; b.font=[NSFont systemFontOfSize:11]; }
-        _info[i]=Label(@"No PEQ file",10,NSFontWeightRegular);
+        for(NSButton *b in @[imp,_choose[i],_teach[i],_forget[i],_remove[i]]) { b.font=[NSFont systemFontOfSize:SelkeaTextSm]; }
+        _info[i]=Label(@"No PEQ file",SelkeaTextXs,NSFontWeightRegular);
         _info[i].textColor=NSColor.secondaryLabelColor; _info[i].lineBreakMode=NSLineBreakByTruncatingMiddle;
-        [_info[i].widthAnchor constraintEqualToConstant:84].active=YES;
-        [rows addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,4,@[num,_name[i],imp,_choose[i],_teach[i],_forget[i],_remove[i],_info[i]])];
+        [_info[i].widthAnchor constraintEqualToConstant:200].active=YES;
+        [rows addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace2,@[num,_name[i],imp,_choose[i],_teach[i],_forget[i],_remove[i],_info[i]])];
     }
-    NSTextField *foot=Label(@"Only a unique taught match auto-switches. Otherwise pick a preset or stay in bypass.",10,NSFontWeightRegular);
+    NSTextField *foot=Label(@"Only a unique taught match auto-switches. Otherwise pick a preset or stay in bypass.",SelkeaTextXs,NSFontWeightRegular);
     foot.textColor=NSColor.secondaryLabelColor; [rows addObject:foot];
-    _shortcutNote=Label(@"Choose Edit or Clear to change a binding.",11,NSFontWeightRegular);
+    _shortcutNote=Label(@"Choose Edit or Clear to change a binding.",SelkeaTextXs,NSFontWeightRegular);
     _shortcutNote.textColor=NSColor.secondaryLabelColor; [bindings addObject:_shortcutNote];
     for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) {
-        NSTextField *label=Label(i?[NSString stringWithFormat:@"Preset %u",i]:@"Toggle EQ",11,NSFontWeightSemibold);
-        [label.widthAnchor constraintEqualToConstant:83].active=YES;
-        _keyView[i]=Label(@"",11,NSFontWeightRegular); [_keyView[i].widthAnchor constraintEqualToConstant:146].active=YES;
-        _keyEdit[i]=JPButton(@"Edit",self,@selector(editShortcut:)); _keyEdit[i].tag=i; _keyEdit[i].controlSize=NSControlSizeSmall;
-        [_keyEdit[i].widthAnchor constraintEqualToConstant:55].active=YES;
-        _keyClear[i]=JPButton(@"Clear",self,@selector(clearShortcut:)); _keyClear[i].tag=i; _keyClear[i].controlSize=NSControlSizeSmall;
-        [bindings addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,7,@[label,_keyView[i],_keyEdit[i],_keyClear[i]])];
+        NSTextField *label=Label(i?[NSString stringWithFormat:@"Preset %u",i]:@"Toggle EQ",SelkeaTextSm,NSFontWeightMedium);
+        [label.widthAnchor constraintEqualToConstant:96].active=YES;
+        _keyView[i]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _keyView[i].font=[NSFont monospacedDigitSystemFontOfSize:SelkeaTextSm weight:NSFontWeightRegular]; [_keyView[i].widthAnchor constraintEqualToConstant:180].active=YES;
+        _keyEdit[i]=JPButton(@"Edit",self,@selector(editShortcut:)); _keyEdit[i].tag=i;
+        [_keyEdit[i].widthAnchor constraintEqualToConstant:72].active=YES;
+        _keyClear[i]=JPButton(@"Clear",self,@selector(clearShortcut:)); _keyClear[i].tag=i;
+        [bindings addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,@[label,_keyView[i],_keyEdit[i],_keyClear[i]])];
     }
-    NSStackView *ps=Stack(NSUserInterfaceLayoutOrientationVertical,5,rows),*ks=Stack(NSUserInterfaceLayoutOrientationVertical,4,bindings);
+    NSStackView *ps=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace3,rows),*ks=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace3,bindings);
     [presets addSubview:ps]; [keys addSubview:ks];
     for(NSStackView *stack in @[ps,ks]) {
         stack.translatesAutoresizingMaskIntoConstraints=NO;
-        [NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:stack.superview.topAnchor constant:13],
-          [stack.leadingAnchor constraintEqualToAnchor:stack.superview.leadingAnchor constant:12]]];
+        [NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:stack.superview.topAnchor constant:SelkeaSpace5],
+          [stack.leadingAnchor constraintEqualToAnchor:stack.superview.leadingAnchor constant:SelkeaSpace5]]];
     }
 }
 #ifdef JP_SPARKLE
@@ -342,7 +370,8 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         if(jp_shortcut_conflict(_shortcuts,i,_shortcuts[i])>=0) { _hotError[i]=YES; continue; }
         _hotError[i]=[self registerShortcut:i value:_shortcuts[i] target:&_hot[i]]!=noErr;
     }
-    [self refreshShortcuts];
+    [self refreshShortcuts];    // Menu keys and tooltips name the bound shortcuts.
+    if(_menu) [self refresh];
 }
 - (void)hotAction:(unsigned)i pressed:(BOOL)pressed {
     if(i>=JP_SHORTCUT_ACTIONS || _terminating || _sleeping)return;
@@ -350,6 +379,24 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(_held[i] || _recording>=0)return;
     _held[i]=YES;
     if(i==0) [self toggle:nil]; else [self selectSlot:i-1];
+}
+// The key a global shortcut is bound to, in the form a menu item shows, or nil.
+- (NSString *)menuKey:(unsigned)i {
+    if(i>=JP_SHORTCUT_ACTIONS || !_hot[i])return nil;
+    NSString *label=[self shortcutLabel:i];
+    NSString *key=[label stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"⌃⌥⇧⌘"]];
+    return key.length==1?key.lowercaseString:nil;
+}
+- (void)showKey:(unsigned)i on:(NSMenuItem *)item {
+    NSString *key=[self menuKey:i]; if(!key)return;
+    uint32_t m=_shortcuts[i].modifiers;
+    item.keyEquivalent=key;
+    item.keyEquivalentModifierMask=(m&JP_CONTROL?NSEventModifierFlagControl:0)|(m&JP_OPTION?NSEventModifierFlagOption:0)|
+       (m&JP_SHIFT?NSEventModifierFlagShift:0)|(m&JP_COMMAND?NSEventModifierFlagCommand:0);
+}
+// Tooltip format: "Enable EQ (⌃⌥E)", the key only while it is bound.
+- (NSString *)tip:(NSString *)name action:(unsigned)i {
+    return i<JP_SHORTCUT_ACTIONS && _hot[i]?[NSString stringWithFormat:@"%@ (%@)",name,[self shortcutLabel:i]]:name;
 }
 - (NSString *)shortcutLabel:(unsigned)i {
     JPShortcut h=_shortcuts[i]; if(!h.set)return @"Not set";
@@ -460,7 +507,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(i<0 || i>=PRESET_COUNT || !_ready[i])return;
     NSAlert *ask=[NSAlert new]; ask.messageText=[NSString stringWithFormat:@"Remove the PEQ file from preset %ld?",(long)i+1];
     ask.informativeText=@"The imported copy and its taught jack mapping will be removed. The original file and slot number will stay unchanged.";
-    [ask addButtonWithTitle:@"Remove imported copy"]; [ask addButtonWithTitle:@"Cancel"];
+    [ask addButtonWithTitle:@"Remove Imported Copy"]; [ask addButtonWithTitle:@"Cancel"];
     [ask beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result){
         if(result!=NSAlertFirstButtonReturn)return;
         if(self->_active==i) [self stopAudio];
@@ -596,6 +643,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSString *route=_active>=0 && _engine.wet?[NSString stringWithFormat:@"EQ: %@",_prefs[_active][@"name"]]:_active>=0?@"Checking tap · direct audio":_armed?@"Armed · direct audio":@"Bypassed · direct audio";
     _headline.stringValue=[NSString stringWithFormat:@"%@   ·   %@",LabelFor(_stable),route];
     _start.title=_armed?@"Bypass":@"Enable EQ";
+    _start.toolTip=[self tip:_armed?@"Bypass EQ":@"Enable EQ" action:0];
     _note.stringValue=_fault?:(_active>=0 && !_engine.wet?@"Play a song to check the tap before switching to EQ.":_active>=0?@"Processing locally. Bypass returns to the native output route.":
        (supported?@"Use a preset now, or teach this jack reading to a preset you have imported.":@"Plug in directly and select the built-in output in Sound settings."));
     [self updateStatusIcon];
@@ -607,7 +655,8 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
             line=[line stringByAppendingFormat:@" · %@%@",LabelFor(_binding[i]),count>1?@" (manual only)":@""];
         }
         _info[i].stringValue=line; _info[i].toolTip=line;
-        _choose[i].title=_active==i?(_engine.wet?@"In use":@"Checking…"):@"Use";
+        _choose[i].toolTip=[self tip:[NSString stringWithFormat:@"Use preset %d",i+1] action:(unsigned)i+1];
+        _choose[i].title=_active==i?(_engine.wet?@"In Use":@"Checking…"):@"Use";
         _choose[i].enabled=supported && _ready[i] && _active!=i;
         _teach[i].enabled=supported && _ready[i] && _binding[i]!=_stable;
         _forget[i].enabled=_binding[i]!=JACK_UNKNOWN;
@@ -619,7 +668,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     BOOL showToggle=_stable!=JACK_EMPTY;
     if(showToggle) {
         item=[_menu addItemWithTitle:_armed?@"Bypass EQ":@"Enable EQ" action:@selector(toggle:) keyEquivalent:@""];
-        item.target=self;
+        item.target=self; [self showKey:0 on:item];
     }
     BOOL anyReady=NO; for(int i=0;i<PRESET_COUNT;i++) if(_ready[i]) {anyReady=YES; break;}
     if(showToggle && anyReady) [_menu addItem:NSMenuItem.separatorItem];
@@ -628,12 +677,12 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         SlotAction action=peq_slot_action(_ready[i],supported);
         NSString *name=[NSString stringWithFormat:@"%d · %@",i+1,_prefs[i][@"name"]];
         item=[_menu addItemWithTitle:name action:@selector(chooseMenuItem:) keyEquivalent:@""];
-        item.target=self; item.tag=i; item.enabled=action!=SLOT_UNAVAILABLE;
+        item.target=self; item.tag=i; item.enabled=action!=SLOT_UNAVAILABLE; [self showKey:(unsigned)i+1 on:item];
         if(_active==i) item.state=_engine.wet?NSControlStateValueOn:NSControlStateValueMixed;
     }
     if(_menu.numberOfItems) [_menu addItem:NSMenuItem.separatorItem];
-    [_menu addItemWithTitle:@"Manage presets…" action:@selector(showWindow:) keyEquivalent:@""].target=self;
-    [_menu addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
+    [_menu addItemWithTitle:@"Manage Presets…" action:@selector(showWindow:) keyEquivalent:@","].target=self;
+    [_menu addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;
 }
 @end
 
