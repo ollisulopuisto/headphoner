@@ -4,7 +4,7 @@ Automatic headphone EQ for Mac.
 
 The app uses the Headphoner name. It retains the existing macOS bundle identifier and preference keys so earlier prototype presets and shortcuts are still available. Quit an older copy before opening Headphoner. macOS may ask for System Audio Recording again, especially after a change in signing.
 
-A local, experimental Mac menu-bar app for parametric EQ on the built-in 3.5 mm headphone output. It has ten editable preset names, local PEQ import, manual selection and explicit jack-mode assignment. It does not identify headphone models, and does not collect Wi-Fi or app activity.
+A local, experimental Mac menu-bar app for parametric EQ on the built-in 3.5 mm headphone output. It has ten editable preset names, local PEQ import, manual selection and explicit jack-mode assignment. It does not identify headphone models, and does not collect Wi-Fi or app activity. EQ is system-wide by design on the supported output. Per-app EQ is out of scope.
 
 ## Run on an Apple silicon Mac
 
@@ -66,6 +66,8 @@ Do these before using EQ as the default for a long session. Keep the headphone o
 - **Audio route:** Try both the neutral and cut example. At modest volume, verify the cut is heard and a nominal -6 dB preamp actually reduces level, rather than hearing a parallel dry stream. Use sparse, quiet pulses or an external recording to check no duplicated pulse, echo, feedback or rising gain. The implementation excludes its own Core Audio process and mutes the captured feed only while reading; these properties still need an end-to-end check. Verify bypass, quit, unplug, switching away, sleep/wake, and denied permission/failed start all leave normal direct sound. Repeat with Safari/video and another player. Some sources may not be captured or may use a different route. Test a 20-minute listening run for crackles, dropouts, residual silence, or audio level jumps.
 - **Added latency:** Measure *direct hard bypass* versus *neutral PEQ*, not different headphones or DACs. For a repeatable relative result, play a periodic quiet impulse and record an unchanged physical/reference timing signal and the jack output on a protected, properly attenuated external recorder/interface; have the same recording setup and reference in both cases. Compare median and spread across at least 20 pulses. An audible impression or the device's buffer frames alone is not an end-to-end measurement. The app does not force or modify buffer sizes.
 - **CPU:** With the same content, sample rate and volume, record Activity Monitor CPU for Headphoner plus `coreaudiod` in bypass, neutral EQ, and a real multi-band preset. Let playback settle and record at least a minute per state; note peak, typical range, Mac model, OS, sample rate and active filters. Include the short idle test to catch a watchdog false positive.
+
+Use the [repeatable audio benchmark](docs/audio-benchmark.md) to compare measured jack timing and CPU cost rather than deriving either from a compile or listening impression.
 
 References: [Apple's Core Audio taps sample](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps.md), [Apple on headphone jack load detection](https://support.apple.com/en-us/108351), [IOKit property access](https://developer.apple.com/documentation/iokit/1514293-ioregistryentrycreatecfproperty), [reported `DCIDMode` field](https://ark.marianposaceanu.com/macbook-headphone-jack-high-impedance-mode).
 

@@ -9,3 +9,5 @@ ${CC:-cc} -std=gnu17 -Wall -Wextra -Werror -O2 src/peq.c tests/test.c -lm -o "$o
 
 ${CC:-cc} -std=gnu17 -Wall -Wextra -Werror -O2 src/peq.c tests/catalog_check.c -lm -o "$catalog"
 python3 -I tests/test_catalog.py "$catalog"
+
+python3 -I tests/test_benchmark_audio.py
