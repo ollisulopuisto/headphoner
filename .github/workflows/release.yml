@@ -40,7 +40,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Portable tests
-        run: ./tests/run.sh
+        run: |
+          ./tests/run.sh
+          python3 -I packaging/dmg/test_layout.py
 
       - name: Fetch and verify Sparkle
         run: |
@@ -89,6 +91,35 @@ jobs:
           /usr/bin/codesign --verify --deep --strict "$app"
           /usr/sbin/spctl --assess --type execute --verbose=2 "$app"
 
+      # The installer for first installs, in Selkeä's installer window
+      # (packaging/dmg). Sparkle updates keep using the ZIP below.
+      - name: Build, sign and notarize DMG
+        id: dmg
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DMG_WELCOME_CAPTURE_LOG: '1'
+        run: |
+          dmg="build/updater/Headphoner-$VERSION.dmg"
+          stage="$RUNNER_TEMP/dmg-stage"; rm -rf "$stage"; mkdir -p "$stage"
+          /usr/bin/ditto build/updater/Headphoner.app "$stage/Headphoner.app"
+          hdiutil create -volname Headphoner -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          # Not -I: restyle.py imports capture.py from its own folder.
+          python3 packaging/dmg/restyle.py "$dmg" Headphoner.app packaging/dmg/welcome-headphoner.png
+          /usr/bin/codesign --force --timestamp --sign "$HEADPHONER_SIGN_IDENTITY" "$dmg"
+          auth=(--keychain-profile headphoner-ci-notary --keychain "$RUNNER_TEMP/build.keychain-db")
+          xcrun notarytool submit "$dmg" "${auth[@]}" --wait --output-format json | tee "$RUNNER_TEMP/notary-dmg.json"
+          status=$(jq -r .status "$RUNNER_TEMP/notary-dmg.json")
+          if [[ "$status" != Accepted ]]; then
+            id=$(jq -r .id "$RUNNER_TEMP/notary-dmg.json")
+            xcrun notarytool log "$id" "${auth[@]}" || true
+            echo "::error::DMG notarization status: $status"; exit 1
+          fi
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+
       - name: Package and sign for Sparkle
         id: package
         env:
@@ -110,17 +141,20 @@ jobs:
             ${{ steps.package.outputs.zip }}
             ${{ steps.package.outputs.zip }}.sparkle-signature.txt
             ${{ steps.package.outputs.zip }}.sha256
+            ${{ steps.dmg.outputs.dmg }}
+            ${{ steps.dmg.outputs.dmg }}.sha256
 
       - name: Create draft release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP: ${{ steps.package.outputs.zip }}
+          DMG: ${{ steps.dmg.outputs.dmg }}
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Headphoner ${GITHUB_REF_NAME#v}" \
             --notes "Signed, notarized build. Sparkle: $(cat "$ZIP.sparkle-signature.txt")" \
-            "$ZIP" "$ZIP.sparkle-signature.txt" "$ZIP.sha256"
+            "$DMG" "$DMG.sha256" "$ZIP" "$ZIP.sparkle-signature.txt" "$ZIP.sha256"
 
       - name: Remove keychain
         if: always()
