@@ -62,6 +62,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 @implementation JackApp {
     NSStatusItem *_item;
     NSWindow *_window;
+    NSMutableSet<NSWindow *> *_openUserWindows;
     NSMenu *_menu;
     NSTextField *_headline,*_note;
     NSTextField *_name[PRESET_COUNT],*_info[PRESET_COUNT];
@@ -124,9 +125,30 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }
 }
 - (void)save { [NSUserDefaults.standardUserDefaults setObject:_prefs forKey:@"ProfilesV1"]; }
-- (void)showWindow:(id)sender { (void)sender; [NSApp activateIgnoringOtherApps:YES]; [_window makeKeyAndOrderFront:nil]; }
+- (void)showUserWindow:(NSWindow *)window {
+    if(!window) return;
+    // Remain a menu-bar app at idle, but join the app switcher while a window is open.
+    [_openUserWindows addObject:window];
+    if(NSApp.activationPolicy!=NSApplicationActivationPolicyRegular &&
+       ![NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]) JPDebug("could not join the app switcher");
+    [NSApp activateIgnoringOtherApps:YES]; [window makeKeyAndOrderFront:nil];
+}
+- (void)userWindowWillClose:(NSNotification *)note {
+    NSWindow *window=note.object;
+    if(![_openUserWindows containsObject:window]) return;
+    [_openUserWindows removeObject:window];
+    // Welcome can close and immediately open Manage Presets; don't cycle through accessory then.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if(!self->_openUserWindows.count && NSApp.activationPolicy==NSApplicationActivationPolicyRegular &&
+           ![NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]) JPDebug("could not return to menu-bar-only mode");
+    });
+}
+- (void)showWindow:(id)sender { (void)sender; [self showUserWindow:_window]; }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     (void)n;
+    _openUserWindows=[NSMutableSet set];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(userWindowWillClose:)
+        name:NSWindowWillCloseNotification object:nil];
     _engine=[JPEngine new]; _manual=_active=-1;
     [self loadPrefs]; [self buildMainMenu]; [self buildWindow]; [self initializeShortcuts];
     _item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
@@ -627,7 +649,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         _pasteRequiresEmptySlot=requiresEmptySlot;
         _pasteWindow.title=[NSString stringWithFormat:@"Paste PEQ text into preset %ld",(long)i+1];
     }
-    [NSApp activateIgnoringOtherApps:YES]; [_pasteWindow makeKeyAndOrderFront:nil]; [_pasteWindow makeFirstResponder:_pasteView];
+    [self showUserWindow:_pasteWindow]; [_pasteWindow makeFirstResponder:_pasteView];
 }
 - (NSInteger)firstEmptySlot {
     for(int i=0;i<PRESET_COUNT;i++) if(!_ready[i]) return i;
@@ -713,7 +735,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
           [note.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:8],[note.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
           [actions.topAnchor constraintEqualToAnchor:note.bottomAnchor constant:18],[actions.centerXAnchor constraintEqualToAnchor:root.centerXAnchor]]];
     }
-    [NSApp activateIgnoringOtherApps:YES]; [_onboardWindow makeKeyAndOrderFront:nil];
+    [self showUserWindow:_onboardWindow];
 }
 - (void)onboardPaste:(id)sender {
     (void)sender;

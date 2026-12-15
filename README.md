@@ -35,6 +35,12 @@ The headphone icon opens the menu. Plain headphones mean bypass; green with an o
 
 Works with UTF-8 text and `Preamp: -6.0 dB` plus normal `Filter n: ON PK Fc 1000 Hz Gain -4 dB Q 1.0` lines. The prototype supports PK, LS, HS, LP, HP, NO, AP and BP, up to 32 enabled bands. Uses the supplied Q for shelves (defaults to 0.7071 when omitted), not a shelf-slope field. It does not silently approximate unknown syntax or types. Does not import `GraphicEQ`, `Include`, per-channel instructions, or raw convolution data. Presets and the exact imported text are copied to normal local app preferences; no access to the source file is needed after import.
 
+### Switch back to the presets window
+
+While Manage Presets, Welcome, or Paste Text is open, Headphoner appears in the Dock and Command-Tab switcher. Close its last window and it returns to the menu bar only. Closing a window does not quit Headphoner or bypass EQ.
+
+Native check: open Manage Presets, switch to Finder, then use Command-Tab to return. Open Paste Text, close either window, and verify the remaining window still keeps Headphoner in the switcher. Close the last window and verify the Dock entry disappears while the menu bar icon stays. Reopen Manage Presets and repeat. Minimize is not close.
+
 ## Choose a preset by headphone model
 
 Choose **Choose by Model…** from Welcome or an empty slot's **Import…** menu. Search for a model or brand, check the exact model and any variant in its name, then use **Add to Slot**. Adding a preset does not start EQ or assign it to a jack mode. If there is no match, paste parametric text or import a local file instead. No matching or lookup happens over the network.
