@@ -294,7 +294,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSApp.mainMenu=bar; NSApp.windowsMenu=win;
 }
 - (NSStackView *)presetColumns:(NSArray<NSView *> *)views {
-    const CGFloat widths[]={48,22,218,152,88};
+    const CGFloat widths[]={48,34,218,152,88};
     for(NSUInteger i=0;i<views.count;i++) [views[i].widthAnchor constraintEqualToConstant:widths[i]].active=YES;
     return Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,views);
 }
@@ -314,14 +314,13 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSInteger rowIndex=0;
     for(NSNumber *key in display) {
         int i=key.intValue;
-        NSTextField *num=Label(i==empty?@"":[NSString stringWithFormat:@"%d",i+1],SelkeaTextXs,NSFontWeightMedium);
+        NSTextField *num=Label([NSString stringWithFormat:@"%d",i+1],SelkeaTextXs,NSFontWeightMedium);
         num.textColor=NSColor.secondaryLabelColor;
         _name[@(i)]=Label(@"",SelkeaTextMd,NSFontWeightSemibold); _name[@(i)].lineBreakMode=NSLineBreakByTruncatingTail;
         _info[@(i)]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _info[@(i)].textColor=NSColor.secondaryLabelColor;
         _info[@(i)].lineBreakMode=NSLineBreakByTruncatingTail;
         // Independent native radio cells: playback owns selection, not the button action.
         _choose[@(i)]=[NSButton radioButtonWithTitle:@"" target:self action:@selector(choose:)]; _choose[@(i)].tag=i;
-        _choose[@(i)].hidden=i==empty;
         NSView *radioCell=[NSView new]; [radioCell addSubview:_choose[@(i)]]; _choose[@(i)].translatesAutoresizingMaskIntoConstraints=NO;
         [NSLayoutConstraint activateConstraints:@[[_choose[@(i)].centerXAnchor constraintEqualToAnchor:radioCell.centerXAnchor],
            [_choose[@(i)].centerYAnchor constraintEqualToAnchor:radioCell.centerYAnchor],[radioCell.heightAnchor constraintEqualToConstant:26]]];
@@ -1071,7 +1070,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         BOOL ready=_ready[i], selected=wet && _active==i;
         anyReady|=ready;
         NSString *name=_prefs[i][@"name"];
-        _name[@(i)].stringValue=ready?name:@"Empty slot";
+        _name[@(i)].stringValue=ready?name:@"New preset";
         _name[@(i)].textColor=ready?NSColor.labelColor:NSColor.secondaryLabelColor;
         NSString *file=_prefs[i][@"file"]?:@"Imported file";
         _name[@(i)].toolTip=ready?[NSString stringWithFormat:@"%@ · %@ · %zu bands · %+.1f dB preamp",name,file,_profiles[i].count,_profiles[i].preamp]:@"Import a parametric EQ correction into this slot.";
