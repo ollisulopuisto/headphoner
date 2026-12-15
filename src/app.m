@@ -3,7 +3,7 @@
 #import "engine.h"
 #import "catalog.h"
 #include "route.h"
-#include "shortcut.h"
+#import "preset_prefs.h"
 #include "selkea.h"
 #import <Carbon/Carbon.h>
 #ifdef JP_SPARKLE
@@ -65,14 +65,19 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSMutableSet<NSWindow *> *_openUserWindows;
     NSMenu *_menu;
     NSTextField *_headline,*_note;
-    NSTextField *_name[PRESET_COUNT],*_info[PRESET_COUNT];
-    NSButton *_start,*_choose[PRESET_COUNT],*_actions[PRESET_COUNT],*_assign;
-    NSBox *_presetRows[PRESET_COUNT];
+    NSMutableDictionary<NSNumber *,NSTextField *> *_name,*_info;
+    NSMutableDictionary<NSNumber *,NSButton *> *_choose,*_actions;
+    NSMutableDictionary<NSNumber *,NSBox *> *_presetRows;
+    NSButton *_start,*_assign;
+    NSView *_presetDoc;
+    NSArray<NSNumber *> *_displayedSlots;
     NSTextField *_modeSummary[2];
     NSMutableArray<NSMutableDictionary *> *_prefs;
-    Profile _profiles[PRESET_COUNT];
-    BOOL _ready[PRESET_COUNT];
-    Jack _binding[PRESET_COUNT],_stable;
+    NSMutableData *_profileData,*_readyData,*_bindingData;
+    Profile *_profiles;
+    bool *_ready;
+    Jack *_binding,_stable;
+    int _slotCount;
     RouteGate _route;
     BOOL _armed,_sleeping;
     int _manual,_active;
@@ -89,13 +94,18 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSString *_fault,*_badgeName;
     JPEngine *_engine;
     NSTimer *_fallback,*_settle,*_watchdog;
-    NSTextField *_shortcutNote,*_keyView[JP_SHORTCUT_ACTIONS];
-    NSButton *_keyEdit[JP_SHORTCUT_ACTIONS],*_keyClear[JP_SHORTCUT_ACTIONS];
-    NSString *_shortcutLabels[JP_SHORTCUT_ACTIONS];
-    JPShortcut _shortcuts[JP_SHORTCUT_ACTIONS];
-    EventHotKeyRef _hot[JP_SHORTCUT_ACTIONS];
+    NSTextField *_shortcutNote;
+    NSMutableDictionary<NSNumber *,NSTextField *> *_keyView;
+    NSMutableDictionary<NSNumber *,NSButton *> *_keyEdit,*_keyClear;
+    NSMutableDictionary<NSNumber *,NSString *> *_shortcutLabels;
+    NSScrollView *_shortcutScroll;
+    NSArray<NSNumber *> *_displayedShortcutActions;
+    NSMutableData *_shortcutData,*_hotData,*_heldData,*_hotErrorData;
+    JPShortcut *_shortcuts;
+    EventHotKeyRef *_hot;
+    unsigned _shortcutCount;
     EventHandlerRef _hotHandler;
-    BOOL _held[JP_SHORTCUT_ACTIONS],_hotError[JP_SHORTCUT_ACTIONS];
+    bool *_held,*_hotError;
     NSInteger _recording;
     id _recordMonitor;
     NSInteger _importSlot;
@@ -109,22 +119,34 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     BOOL _updateAuthorized, _installingUpdate;
 #endif
 }
+- (void)resizeSlotState:(int)count {
+    _slotCount=count;
+    if(!_profileData) { _profileData=[NSMutableData new]; _readyData=[NSMutableData new]; _bindingData=[NSMutableData new]; }
+    _profileData.length=(size_t)count*sizeof(*_profiles); _profiles=_profileData.mutableBytes;
+    _readyData.length=(size_t)count*sizeof(*_ready); _ready=_readyData.mutableBytes;
+    _bindingData.length=(size_t)count*sizeof(*_binding); _binding=_bindingData.mutableBytes;
+}
+- (void)ensureImportSlot {
+    if(peq_next_import_slot(_ready,(size_t)_slotCount)!=(size_t)_slotCount) return;
+    [_prefs addObject:JPProfileRow(nil,(NSUInteger)_slotCount)];
+    [self resizeSlotState:_slotCount+1];
+    if(_shortcuts) [self resizeShortcutState];
+}
 - (void)loadPrefs {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
-    NSArray *saved=[d arrayForKey:@"ProfilesV1"];
+    NSArray *saved=JPStoredProfiles(d);
     _prefs=[NSMutableArray array];
-    for(int i=0;i<PRESET_COUNT;i++) {
-        NSDictionary *row=(i<(int)saved.count && [saved[i] isKindOfClass:NSDictionary.class])?saved[i]:@{};
-        NSMutableDictionary *v=[row mutableCopy]; [_prefs addObject:v];
-        if(![v[@"name"] isKindOfClass:NSString.class] || ![v[@"name"] length]) v[@"name"]=[NSString stringWithFormat:@"Headphone %d",i+1];
-        if(![v[@"file"] isKindOfClass:NSString.class]) [v removeObjectForKey:@"file"];
+    [self resizeSlotState:(int)MAX((NSUInteger)JP_LEGACY_PRESET_COUNT,saved.count)];
+    for(int i=0;i<_slotCount;i++) {
+        NSMutableDictionary *v=JPProfileRow(saved,(NSUInteger)i); [_prefs addObject:v];
         NSString *text=[v[@"settings"] isKindOfClass:NSString.class]?v[@"settings"]:nil;
         _ready[i]=text && peq_parse(text.UTF8String,&_profiles[i],NULL,0);
         NSInteger b=[v[@"mode"] isKindOfClass:NSNumber.class]?[v[@"mode"] integerValue]:0;
         _binding[i]=(b==JACK_LOW || b==JACK_HIGH)?(Jack)b:JACK_UNKNOWN;
     }
+    [self ensureImportSlot];
 }
-- (void)save { [NSUserDefaults.standardUserDefaults setObject:_prefs forKey:@"ProfilesV1"]; }
+- (void)save { [NSUserDefaults.standardUserDefaults setObject:_prefs forKey:@"ProfilesV2"]; }
 - (void)showUserWindow:(NSWindow *)window {
     if(!window) return;
     // Remain a menu-bar app at idle, but join the app switcher while a window is open.
@@ -174,7 +196,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     };
     [self watchSystem:YES]; [self observeRoute];
     BOOL anyReady=NO;
-    for(int i=0;i<PRESET_COUNT;i++) if(_ready[i]) { anyReady=YES; break; }
+    for(int i=0;i<_slotCount;i++) if(_ready[i]) { anyReady=YES; break; }
     if(!anyReady && ![NSUserDefaults.standardUserDefaults boolForKey:@"OnboardingDoneV1"]) [self showOnboarding:nil];
     else [self showWindow:nil];
 }
@@ -276,34 +298,50 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     for(NSUInteger i=0;i<views.count;i++) [views[i].widthAnchor constraintEqualToConstant:widths[i]].active=YES;
     return Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,views);
 }
+- (void)rebuildPresetRows {
+    const CGFloat rowHeight=36;
+    NSView *doc=_presetDoc;
+    NSInteger empty=[self firstEmptySlot];
+    NSMutableArray<NSNumber *> *display=[NSMutableArray array];
+    for(int i=0;i<_slotCount;i++) if(_ready[i]) [display addObject:@(i)];
+    [display addObject:@(empty)];
+    if([display isEqualToArray:_displayedSlots]) return;
+    _displayedSlots=[display copy];
+    doc.subviews=@[];
+    [doc setFrameSize:NSMakeSize(doc.frame.size.width,display.count*rowHeight)];
+    _name=[NSMutableDictionary dictionary]; _info=[NSMutableDictionary dictionary];
+    _choose=[NSMutableDictionary dictionary]; _actions=[NSMutableDictionary dictionary]; _presetRows=[NSMutableDictionary dictionary];
+    NSInteger rowIndex=0;
+    for(NSNumber *key in display) {
+        int i=key.intValue;
+        NSTextField *num=Label(i==empty?@"":[NSString stringWithFormat:@"%d",i+1],SelkeaTextXs,NSFontWeightMedium);
+        num.textColor=NSColor.secondaryLabelColor;
+        _name[@(i)]=Label(@"",SelkeaTextMd,NSFontWeightSemibold); _name[@(i)].lineBreakMode=NSLineBreakByTruncatingTail;
+        _info[@(i)]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _info[@(i)].textColor=NSColor.secondaryLabelColor;
+        _info[@(i)].lineBreakMode=NSLineBreakByTruncatingTail;
+        // Independent native radio cells: playback owns selection, not the button action.
+        _choose[@(i)]=[NSButton radioButtonWithTitle:@"" target:self action:@selector(choose:)]; _choose[@(i)].tag=i;
+        _choose[@(i)].hidden=i==empty;
+        NSView *radioCell=[NSView new]; [radioCell addSubview:_choose[@(i)]]; _choose[@(i)].translatesAutoresizingMaskIntoConstraints=NO;
+        [NSLayoutConstraint activateConstraints:@[[_choose[@(i)].centerXAnchor constraintEqualToAnchor:radioCell.centerXAnchor],
+           [_choose[@(i)].centerYAnchor constraintEqualToAnchor:radioCell.centerYAnchor],[radioCell.heightAnchor constraintEqualToConstant:26]]];
+        _actions[@(i)]=JPButton(@"Import…",self,@selector(presetActionMenu:)); _actions[@(i)].tag=i;
+        NSBox *row=[[NSBox alloc] initWithFrame:NSMakeRect(0,rowIndex++*rowHeight,doc.bounds.size.width,rowHeight)];
+        row.boxType=NSBoxCustom; row.borderWidth=0; row.contentViewMargins=NSZeroSize;
+        row.autoresizingMask=NSViewWidthSizable; [doc addSubview:row]; _presetRows[@(i)]=row;
+        NSStackView *cols=[self presetColumns:@[radioCell,num,_name[@(i)],_info[@(i)],_actions[@(i)]]];
+        cols.translatesAutoresizingMaskIntoConstraints=NO; [row.contentView addSubview:cols];
+        [NSLayoutConstraint activateConstraints:@[[cols.leadingAnchor constraintEqualToAnchor:row.contentView.leadingAnchor constant:13],
+           [cols.centerYAnchor constraintEqualToAnchor:row.contentView.centerYAnchor]]];
+    }
+}
 - (void)buildPresetPane:(NSView *)pane {
     NSStackView *header=[self presetColumns:@[Label(@"Active",SelkeaTextXs,NSFontWeightSemibold),[NSView new],
        Label(@"Preset",SelkeaTextXs,NSFontWeightSemibold),Label(@"Auto-switch",SelkeaTextXs,NSFontWeightSemibold),[NSView new]]];
     NSScrollView *scroll=[NSScrollView new]; scroll.hasVerticalScroller=YES; scroll.autohidesScrollers=YES;
     scroll.borderType=NSBezelBorder;
-    const CGFloat rowHeight=36;
-    NSView *doc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,660,PRESET_COUNT*rowHeight)];
-    doc.autoresizingMask=NSViewWidthSizable; scroll.documentView=doc;
-    for(int i=0;i<PRESET_COUNT;i++) {
-        NSTextField *num=Label([NSString stringWithFormat:@"%d",i+1],SelkeaTextXs,NSFontWeightMedium);
-        num.textColor=NSColor.secondaryLabelColor;
-        _name[i]=Label(@"",SelkeaTextMd,NSFontWeightSemibold); _name[i].lineBreakMode=NSLineBreakByTruncatingTail;
-        _info[i]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _info[i].textColor=NSColor.secondaryLabelColor;
-        _info[i].lineBreakMode=NSLineBreakByTruncatingTail;
-        // Independent native radio cells: playback owns selection, not the button action.
-        _choose[i]=[NSButton radioButtonWithTitle:@"" target:self action:@selector(choose:)]; _choose[i].tag=i;
-        NSView *radioCell=[NSView new]; [radioCell addSubview:_choose[i]]; _choose[i].translatesAutoresizingMaskIntoConstraints=NO;
-        [NSLayoutConstraint activateConstraints:@[[_choose[i].centerXAnchor constraintEqualToAnchor:radioCell.centerXAnchor],
-           [_choose[i].centerYAnchor constraintEqualToAnchor:radioCell.centerYAnchor],[radioCell.heightAnchor constraintEqualToConstant:26]]];
-        _actions[i]=JPButton(@"Import…",self,@selector(presetActionMenu:)); _actions[i].tag=i;
-        NSBox *row=[[NSBox alloc] initWithFrame:NSMakeRect(0,i*rowHeight,doc.bounds.size.width,rowHeight)];
-        row.boxType=NSBoxCustom; row.borderWidth=0; row.contentViewMargins=NSZeroSize;
-        row.autoresizingMask=NSViewWidthSizable; [doc addSubview:row]; _presetRows[i]=row;
-        NSStackView *cols=[self presetColumns:@[radioCell,num,_name[i],_info[i],_actions[i]]];
-        cols.translatesAutoresizingMaskIntoConstraints=NO; [row.contentView addSubview:cols];
-        [NSLayoutConstraint activateConstraints:@[[cols.leadingAnchor constraintEqualToAnchor:row.contentView.leadingAnchor constant:13],
-           [cols.centerYAnchor constraintEqualToAnchor:row.contentView.centerYAnchor]]];
-    }
+    _presetDoc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,660,36)];
+    _presetDoc.autoresizingMask=NSViewWidthSizable; scroll.documentView=_presetDoc;
     NSTextField *assignHeader=Label(@"Auto-switch by jack mode",SelkeaTextMd,NSFontWeightSemibold);
     _assign=JPButton(@"Assign…",self,@selector(assignCurrentMode:));
     _modeSummary[0]=Label(@"",SelkeaTextSm,NSFontWeightRegular);
@@ -359,22 +397,41 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSTabViewItem *pi=[[NSTabViewItem alloc] initWithIdentifier:@"presets"]; pi.label=@"Presets"; pi.view=presets; [tabs addTabViewItem:pi];
     NSTabViewItem *ki=[[NSTabViewItem alloc] initWithIdentifier:@"shortcuts"]; ki.label=@"Shortcuts"; ki.view=keys; [tabs addTabViewItem:ki];
     [self buildPresetPane:presets];
-    NSMutableArray *bindings=[NSMutableArray array];
-    _shortcutNote=Label(@"Choose Edit or Clear to change a binding.",SelkeaTextXs,NSFontWeightRegular);
-    _shortcutNote.textColor=NSColor.secondaryLabelColor; [bindings addObject:_shortcutNote];
-    for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) {
+    _shortcutScroll=[NSScrollView new]; _shortcutScroll.hasVerticalScroller=YES; _shortcutScroll.autohidesScrollers=YES;
+    _shortcutScroll.translatesAutoresizingMaskIntoConstraints=NO; [keys addSubview:_shortcutScroll];
+    [NSLayoutConstraint activateConstraints:@[[_shortcutScroll.topAnchor constraintEqualToAnchor:keys.topAnchor],
+        [_shortcutScroll.leadingAnchor constraintEqualToAnchor:keys.leadingAnchor],
+        [_shortcutScroll.trailingAnchor constraintEqualToAnchor:keys.trailingAnchor],
+        [_shortcutScroll.bottomAnchor constraintEqualToAnchor:keys.bottomAnchor]]];
+}
+- (void)rebuildShortcutRows {
+    NSMutableArray<NSNumber *> *actions=[NSMutableArray array];
+    for(unsigned i=0;i<_shortcutCount;i++) if(i<JP_LEGACY_SHORTCUT_ACTIONS || _ready[i-1] || _shortcuts[i].set) [actions addObject:@(i)];
+    if([actions isEqualToArray:_displayedShortcutActions]) return;
+    _displayedShortcutActions=[actions copy];
+    NSView *doc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,640,36*(actions.count+1))];
+    doc.autoresizingMask=NSViewWidthSizable; _shortcutScroll.documentView=doc;
+    _keyView=[NSMutableDictionary dictionary]; _keyEdit=[NSMutableDictionary dictionary]; _keyClear=[NSMutableDictionary dictionary];
+    if(!_shortcutNote) {
+        _shortcutNote=Label(@"Choose Edit or Clear to change a binding.",SelkeaTextXs,NSFontWeightRegular);
+        _shortcutNote.textColor=NSColor.secondaryLabelColor;
+    }
+    [_shortcutNote removeFromSuperview];
+    NSMutableArray *bindings=[NSMutableArray arrayWithObject:_shortcutNote];
+    for(NSNumber *action in actions) {
+        unsigned i=action.unsignedIntValue;
         NSTextField *label=Label(i?[NSString stringWithFormat:@"Preset %u",i]:@"Toggle EQ",SelkeaTextSm,NSFontWeightMedium);
         [label.widthAnchor constraintEqualToConstant:96].active=YES;
-        _keyView[i]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _keyView[i].font=[NSFont monospacedDigitSystemFontOfSize:SelkeaTextSm weight:NSFontWeightRegular]; [_keyView[i].widthAnchor constraintEqualToConstant:180].active=YES;
-        _keyEdit[i]=JPButton(@"Edit",self,@selector(editShortcut:)); _keyEdit[i].tag=i;
-        [_keyEdit[i].widthAnchor constraintEqualToConstant:72].active=YES;
-        _keyClear[i]=JPButton(@"Clear",self,@selector(clearShortcut:)); _keyClear[i].tag=i;
-        [bindings addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,@[label,_keyView[i],_keyEdit[i],_keyClear[i]])];
+        _keyView[@(i)]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _keyView[@(i)].font=[NSFont monospacedDigitSystemFontOfSize:SelkeaTextSm weight:NSFontWeightRegular]; [_keyView[@(i)].widthAnchor constraintEqualToConstant:180].active=YES;
+        _keyEdit[@(i)]=JPButton(@"Edit",self,@selector(editShortcut:)); _keyEdit[@(i)].tag=i;
+        [_keyEdit[@(i)].widthAnchor constraintEqualToConstant:72].active=YES;
+        _keyClear[@(i)]=JPButton(@"Clear",self,@selector(clearShortcut:)); _keyClear[@(i)].tag=i;
+        [bindings addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,@[label,_keyView[@(i)],_keyEdit[@(i)],_keyClear[@(i)]])];
     }
     NSStackView *ks=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace3,bindings);
-    ks.translatesAutoresizingMaskIntoConstraints=NO; [keys addSubview:ks];
-    [NSLayoutConstraint activateConstraints:@[[ks.topAnchor constraintEqualToAnchor:keys.topAnchor constant:SelkeaSpace5],
-      [ks.leadingAnchor constraintEqualToAnchor:keys.leadingAnchor constant:SelkeaSpace5]]];
+    ks.translatesAutoresizingMaskIntoConstraints=NO; [doc addSubview:ks];
+    [NSLayoutConstraint activateConstraints:@[[ks.topAnchor constraintEqualToAnchor:doc.topAnchor constant:SelkeaSpace5],
+      [ks.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:SelkeaSpace5]]];
 }
 #ifdef JP_SPARKLE
 - (void)checkForUpdates:(id)sender {
@@ -404,18 +461,26 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(error && _installingUpdate) { _installingUpdate=NO; [self observeRoute]; }
 }
 #endif
+- (void)resizeShortcutState {
+    _shortcutCount=(unsigned)_slotCount+1;
+    if(!_shortcutData) {
+        _shortcutData=[NSMutableData new]; _hotData=[NSMutableData new];
+        _heldData=[NSMutableData new]; _hotErrorData=[NSMutableData new];
+    }
+    _shortcutData.length=_shortcutCount*sizeof(*_shortcuts); _shortcuts=_shortcutData.mutableBytes;
+    _hotData.length=_shortcutCount*sizeof(*_hot); _hot=_hotData.mutableBytes;
+    _heldData.length=_shortcutCount*sizeof(*_held); _held=_heldData.mutableBytes;
+    _hotErrorData.length=_shortcutCount*sizeof(*_hotError); _hotError=_hotErrorData.mutableBytes;
+}
 - (void)initializeShortcuts {
     _recording=-1;
-    NSArray *saved=[NSUserDefaults.standardUserDefaults arrayForKey:@"ShortcutsV1"];
-    for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) {
-        _shortcuts[i]=jp_default_shortcut(i);
-        if(i>=saved.count) continue;
-        id row=saved[i];
-        if([row isKindOfClass:NSNumber.class] && ![row boolValue]) { _shortcuts[i]=(JPShortcut){0}; continue; }
-        if(![row isKindOfClass:NSDictionary.class] || ![row[@"key"] isKindOfClass:NSNumber.class] || ![row[@"mods"] isKindOfClass:NSNumber.class]) continue;
-        JPShortcut h={true,[row[@"key"] unsignedIntValue],[row[@"mods"] unsignedIntValue]};
-        if(jp_valid_shortcut(h)) _shortcuts[i]=h;
-        if([row[@"label"] isKindOfClass:NSString.class]) _shortcutLabels[i]=row[@"label"];
+    _shortcutLabels=[NSMutableDictionary dictionary]; [self resizeShortcutState];
+    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    NSArray *saved=JPStoredShortcuts(d);
+    for(unsigned i=0;i<_shortcutCount;i++) {
+        NSString *label=nil;
+        _shortcuts[i]=JPReadShortcut(saved,i,&label);
+        if(label) _shortcutLabels[@(i)]=label;
     }
     EventTypeSpec types[]={{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
     OSStatus s=InstallEventHandler(GetApplicationEventTarget(),JPHandleHotkey,2,types,(__bridge void *)self,&_hotHandler);
@@ -424,12 +489,12 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 }
 - (void)saveShortcuts {
     NSMutableArray *out=[NSMutableArray array];
-    for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) {
+    for(unsigned i=0;i<_shortcutCount;i++) {
         JPShortcut h=_shortcuts[i];
         if(!h.set) { [out addObject:@NO]; continue; }
-        [out addObject:@{@"key":@(h.key),@"mods":@(h.modifiers),@"label":_shortcutLabels[i]?:@""}];
+        [out addObject:@{@"key":@(h.key),@"mods":@(h.modifiers),@"label":_shortcutLabels[@(i)]?:@""}];
     }
-    [NSUserDefaults.standardUserDefaults setObject:out forKey:@"ShortcutsV1"];
+    [NSUserDefaults.standardUserDefaults setObject:out forKey:@"ShortcutsV2"];
 }
 - (void)dropShortcut:(unsigned)i {
     if(_hot[i]) { UnregisterEventHotKey(_hot[i]); _hot[i]=NULL; }
@@ -441,17 +506,17 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     return RegisterEventHotKey(h.key,h.modifiers,key,GetApplicationEventTarget(),kEventHotKeyExclusive,target);
 }
 - (void)syncShortcuts {
-    for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) {
+    for(unsigned i=0;i<_shortcutCount;i++) {
         if(_recording>=0 || !_shortcuts[i].set || (i && !_ready[i-1])) { [self dropShortcut:i]; continue; }
         if(_hot[i]) continue;
-        if(jp_shortcut_conflict(_shortcuts,i,_shortcuts[i])>=0) { _hotError[i]=YES; continue; }
+        if(jp_shortcut_conflict(_shortcuts,_shortcutCount,i,_shortcuts[i])>=0) { _hotError[i]=YES; continue; }
         _hotError[i]=[self registerShortcut:i value:_shortcuts[i] target:&_hot[i]]!=noErr;
     }
     [self refreshShortcuts];    // Menu keys and tooltips name the bound shortcuts.
     if(_menu) [self refresh];
 }
 - (void)hotAction:(unsigned)i pressed:(BOOL)pressed {
-    if(i>=JP_SHORTCUT_ACTIONS || _terminating || _sleeping)return;
+    if(i>=_shortcutCount || _terminating || _sleeping)return;
     if(!pressed) { _held[i]=NO; return; }
     if(_held[i] || _recording>=0)return;
     _held[i]=YES;
@@ -459,7 +524,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 }
 // The key a global shortcut is bound to, in the form a menu item shows, or nil.
 - (NSString *)menuKey:(unsigned)i {
-    if(i>=JP_SHORTCUT_ACTIONS || !_hot[i])return nil;
+    if(i>=_shortcutCount || !_hot[i])return nil;
     NSString *label=[self shortcutLabel:i];
     NSString *key=[label stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"⌃⌥⇧⌘"]];
     return key.length==1?key.lowercaseString:nil;
@@ -473,23 +538,24 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 }
 // Tooltip format: "Enable EQ (⌃⌥E)", the key only while it is bound.
 - (NSString *)tip:(NSString *)name action:(unsigned)i {
-    return i<JP_SHORTCUT_ACTIONS && _hot[i]?[NSString stringWithFormat:@"%@ (%@)",name,[self shortcutLabel:i]]:name;
+    return i<_shortcutCount && _hot[i]?[NSString stringWithFormat:@"%@ (%@)",name,[self shortcutLabel:i]]:name;
 }
 - (NSString *)shortcutLabel:(unsigned)i {
     JPShortcut h=_shortcuts[i]; if(!h.set)return @"Not set";
-    if(_shortcutLabels[i].length)return _shortcutLabels[i];
+    if(_shortcutLabels[@(i)].length)return _shortcutLabels[@(i)];
     if(jp_same_shortcut(h,jp_default_shortcut(i))) return [NSString stringWithFormat:@"⌃⌥%@",i==0?@"E":[NSString stringWithFormat:@"%u",i%10]];
     return [NSString stringWithFormat:@"Hardware key %u",h.key];
 }
 - (void)refreshShortcuts {
-    for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) {
+    [self rebuildShortcutRows];
+    for(unsigned i=0;i<_shortcutCount;i++) {
         NSString *label=[self shortcutLabel:i];
         if((NSInteger)i==_recording)label=@"Press shortcut…";
         else if(_shortcuts[i].set && i && !_ready[i-1]) label=[label stringByAppendingString:@" · empty"];
         else if(_shortcuts[i].set && _hotError[i]) label=[label stringByAppendingString:@" · unavailable"];
-        _keyView[i].stringValue=label;
-        _keyEdit[i].title=(NSInteger)i==_recording?@"Cancel":@"Edit";
-        _keyClear[i].enabled=_shortcuts[i].set;
+        _keyView[@(i)].stringValue=label;
+        _keyEdit[@(i)].title=(NSInteger)i==_recording?@"Cancel":@"Edit";
+        _keyClear[@(i)].enabled=_shortcuts[i].set;
     }
 }
 - (void)finishRecording {
@@ -498,12 +564,12 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 }
 - (void)windowResigned:(NSNotification *)n { (void)n; if(_recording>=0) [self finishRecording]; }
 - (void)clearShortcut:(NSButton *)sender {
-    unsigned i=(unsigned)sender.tag; if(i>=JP_SHORTCUT_ACTIONS)return;
-    [self dropShortcut:i]; _shortcuts[i]=(JPShortcut){0}; _shortcutLabels[i]=nil; _hotError[i]=NO;
+    unsigned i=(unsigned)sender.tag; if(i>=_shortcutCount)return;
+    [self dropShortcut:i]; _shortcuts[i]=(JPShortcut){0}; _shortcutLabels[@(i)]=nil; _hotError[i]=NO;
     [self saveShortcuts]; [self finishRecording];
 }
 - (void)editShortcut:(NSButton *)sender {
-    NSInteger action=sender.tag; if(action<0 || action>=JP_SHORTCUT_ACTIONS)return;
+    NSInteger action=sender.tag; if(action<0 || (NSUInteger)action>=_shortcutCount)return;
     if(_recording==action) { [self finishRecording]; return; }
     [self finishRecording]; _recording=action; [self syncShortcuts];
     _shortcutNote.stringValue=@"Press a key combination. Escape cancels.";
@@ -523,18 +589,18 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     JPShortcut candidate={true,event.keyCode,mods};
     if((flags&NSEventModifierFlagFunction) && event.keyCode==63) { _shortcutNote.stringValue=@"Use Control, Option, Command or Shift rather than Fn."; return; }
     if(!jp_valid_shortcut(candidate)) { _shortcutNote.stringValue=@"Use a key with Control, Option or Command. Escape cancels."; return; }
-    if(jp_shortcut_conflict(_shortcuts,i,candidate)>=0) { _shortcutNote.stringValue=@"That shortcut is assigned to another action in Headphoner."; return; }
+    if(jp_shortcut_conflict(_shortcuts,_shortcutCount,i,candidate)>=0) { _shortcutNote.stringValue=@"That shortcut is assigned to another action in Headphoner."; return; }
     EventHotKeyRef trial=NULL;
     if([self registerShortcut:i value:candidate target:&trial]!=noErr) { _shortcutNote.stringValue=@"That shortcut is unavailable. The previous binding is unchanged."; return; }
     UnregisterEventHotKey(trial);
     NSString *raw=event.charactersIgnoringModifiers.uppercaseString;
     if(!raw.length || [raw rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound ||
        ([raw characterAtIndex:0]>=0xf700 && [raw characterAtIndex:0]<=0xf8ff)) raw=[NSString stringWithFormat:@"Key %u",candidate.key];
-    _shortcutLabels[i]=[NSString stringWithFormat:@"%@%@%@%@%@",mods&JP_CONTROL?@"⌃":@"",mods&JP_OPTION?@"⌥":@"",mods&JP_SHIFT?@"⇧":@"",mods&JP_COMMAND?@"⌘":@"",raw];
+    _shortcutLabels[@(i)]=[NSString stringWithFormat:@"%@%@%@%@%@",mods&JP_CONTROL?@"⌃":@"",mods&JP_OPTION?@"⌥":@"",mods&JP_SHIFT?@"⇧":@"",mods&JP_COMMAND?@"⌘":@"",raw];
     _shortcuts[i]=candidate; [self saveShortcuts]; [self finishRecording];
 }
 - (void)renamePreset:(NSMenuItem *)item {
-    NSInteger i=item.tag; if(i<0 || i>=PRESET_COUNT) return;
+    NSInteger i=item.tag; if(i<0 || i>=_slotCount) return;
     NSAlert *ask=[NSAlert new]; ask.messageText=@"Rename preset";
     [ask addButtonWithTitle:@"Rename"]; [ask addButtonWithTitle:@"Cancel"];
     NSTextField *field=[NSTextField textFieldWithString:_prefs[i][@"name"]];
@@ -553,13 +619,12 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 }
 - (void)presetActionMenu:(NSButton *)sender {
     NSInteger i=sender.tag;
-    if(i<0 || i>=PRESET_COUNT) return;
+    if(i<0 || i>=_slotCount) return;
     NSMenu *m=[NSMenu new]; BOOL ready=_ready[i];
     if(ready) [self addPresetAction:m title:@"Rename…" action:@selector(renamePreset:) slot:i];
     if(!ready) [self addPresetAction:m title:@"Choose by Model…" action:@selector(presetImportCatalog:) slot:i];
     [self addPresetAction:m title:ready?@"Replace from File…":@"Import File…" action:@selector(presetImportFile:) slot:i];
     [self addPresetAction:m title:ready?@"Paste Replacement…":@"Paste Text…" action:@selector(presetImportPaste:) slot:i];
-    if(!ready) [self addPresetAction:m title:@"Rename…" action:@selector(renamePreset:) slot:i];
     if(ready) {
         if([_prefs[i][@"catalog_source"] isKindOfClass:NSString.class])
             [self addPresetAction:m title:@"Preset Source…" action:@selector(showPresetSource:) slot:i];
@@ -570,13 +635,13 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,sender.bounds.size.height+4) inView:sender];
 }
 - (void)presetImportFile:(NSMenuItem *)item {
-    [self importSlot:item.tag useOnSuccess:NO requiresEmptySlot:NO];
+    if(item.tag>=0 && item.tag<_slotCount) [self importSlot:item.tag useOnSuccess:NO requiresEmptySlot:!_ready[item.tag]];
 }
 - (void)presetImportPaste:(NSMenuItem *)item {
-    [self showPaste:item.tag requiresEmptySlot:NO];
+    if(item.tag>=0 && item.tag<_slotCount) [self showPaste:item.tag requiresEmptySlot:!_ready[item.tag]];
 }
 - (BOOL)importText:(NSString *)text source:(NSString *)source slot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess inWindow:(NSWindow *)window {
-    if(i<0 || i>=PRESET_COUNT) return NO;
+    if(i<0 || i>=_slotCount) return NO;
     Profile q;
     char why[250]="Choose UTF-8 parametric EQ text up to 128 KB without embedded NUL bytes.";
     NSUInteger length=[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
@@ -589,21 +654,22 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _profiles[i]=q; _ready[i]=YES; _prefs[i][@"settings"]=text; _prefs[i][@"file"]=source;
     [_prefs[i] removeObjectsForKeys:@[@"catalog_id",@"catalog_source"]];
     if(wasReady) { _binding[i]=JACK_UNKNOWN; [_prefs[i] removeObjectForKey:@"mode"]; }
-    if(_active==i) { [self stopAudio]; _manual=-1; }
-    [self save]; [self syncShortcuts];
+    if(_active==i) [self stopAudio];
+    if(_manual==i) _manual=-1;
+    [self ensureImportSlot]; [self save]; [self syncShortcuts];
     if(useOnSuccess && [self canPlayPreset]) [self selectSlot:i];
     else [self evaluate];
     return YES;
 }
 - (BOOL)requireEmptyImportSlot:(NSInteger)i inWindow:(NSWindow *)window {
-    if(!_ready[i]) return YES;
+    if(i>=0 && i<_slotCount && i==[self firstEmptySlot] && !_ready[i]) return YES;
     NSAlert *a=[NSAlert new]; a.messageText=@"That preset slot is no longer empty";
     a.informativeText=@"Choose an empty slot from Manage Presets to import your correction.";
     [a beginSheetModalForWindow:window completionHandler:nil];
     return NO;
 }
 - (void)importSlot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess requiresEmptySlot:(BOOL)requiresEmptySlot {
-    if(i<0 || i>=PRESET_COUNT) return;
+    if(i<0 || i>=_slotCount) return;
     if(useOnSuccess) [self showWindow:nil];
     NSOpenPanel *p=[NSOpenPanel openPanel]; p.canChooseDirectories=NO; p.allowsMultipleSelection=NO;
     p.prompt=@"Import"; p.message=@"Choose a local Equalizer APO / AutoEq parametric EQ text file.";
@@ -652,12 +718,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     [self showUserWindow:_pasteWindow]; [_pasteWindow makeFirstResponder:_pasteView];
 }
 - (NSInteger)firstEmptySlot {
-    for(int i=0;i<PRESET_COUNT;i++) if(!_ready[i]) return i;
-    return -1;
+    return (NSInteger)peq_next_import_slot(_ready,(size_t)_slotCount);
 }
 - (void)showPresetSource:(NSMenuItem *)item {
     NSInteger i=item.tag;
-    if(i<0 || i>=PRESET_COUNT || !_ready[i] || ![_prefs[i][@"catalog_source"] isKindOfClass:NSString.class]) return;
+    if(i<0 || i>=_slotCount || !_ready[i] || ![_prefs[i][@"catalog_source"] isKindOfClass:NSString.class]) return;
     NSURLComponents *source=[NSURLComponents componentsWithString:_prefs[i][@"catalog_source"]];
     NSURL *url=([source.scheme isEqualToString:@"https"] && [source.host isEqualToString:@"www.dropbox.com"] &&
         !source.user && !source.password && !source.port && !source.fragment &&
@@ -671,7 +736,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }];
 }
 - (void)addCatalogPreset:(NSDictionary *)row slot:(NSInteger)i {
-    if(i<0 || i>=PRESET_COUNT || !row || ![self requireEmptyImportSlot:i inWindow:_window]) return;
+    if(i<0 || i>=_slotCount || !row || ![self requireEmptyImportSlot:i inWindow:_window]) return;
     NSString *text=row[@"peq"], *title=row[@"title"];
     const char *bytes=text.UTF8String;
     NSUInteger length=[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
@@ -682,18 +747,18 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         [a beginSheetModalForWindow:_window completionHandler:nil]; return;
     }
     NSMutableDictionary *saved=_prefs[i];
-    NSString *defaultName=[NSString stringWithFormat:@"Headphone %ld",(long)i+1];
+    NSString *defaultName=JPDefaultPresetName((NSUInteger)i);
     if([saved[@"name"] isEqual:defaultName]) saved[@"name"]=title;
     saved[@"settings"]=text; saved[@"file"]=@"oratory1990 via OPRA";
     saved[@"catalog_id"]=row[@"id"]; saved[@"catalog_source"]=row[@"source"];
     _profiles[i]=profile; _ready[i]=YES;
     _binding[i]=JACK_UNKNOWN; [saved removeObjectForKey:@"mode"];
     // Adding stores settings only. Never select, re-evaluate the audio route, or arm EQ here.
-    [self save]; [self syncShortcuts]; [self refresh];
+    [self ensureImportSlot]; [self save]; [self syncShortcuts]; [self refresh];
 }
 - (void)openCatalogForSlot:(NSInteger)i {
-    if(i<0 || i>=PRESET_COUNT || _catalogPicker || _window.attachedSheet || ![self requireEmptyImportSlot:i inWindow:_window]) return;
-    _catalogPicker=[[JPCatalogPicker alloc] initWithSlot:i];
+    if(i<0 || i>=_slotCount || _catalogPicker || _window.attachedSheet || ![self requireEmptyImportSlot:i inWindow:_window]) return;
+    _catalogPicker=[JPCatalogPicker new];
     __weak JackApp *weakSelf=self;
     [_catalogPicker beginForWindow:_window completion:^(JPCatalogAction action,NSDictionary *row){
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -758,44 +823,55 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)pasteImport:(id)sender {
     (void)sender;
     NSInteger i=_importSlot;
-    if(i<0 || i>=PRESET_COUNT) return;
+    if(i<0 || i>=_slotCount) return;
     if(_pasteRequiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:_pasteWindow]) return;
     if([self importText:_pasteView.string source:@"Pasted PEQ text" slot:i useOnSuccess:NO inWindow:_pasteWindow]) {
         _pasteView.string=@"";
         [_pasteWindow close];
     }
 }
-- (NSArray<NSString *> *)assignmentNames:(unsigned)mask {
+- (NSArray<NSNumber *> *)assignmentSlots:(Jack)mode {
+    NSMutableArray<NSNumber *> *slots=[NSMutableArray array];
+    for(int i=0;i<_slotCount;i++) if(_binding[i]==mode) [slots addObject:@(i)];
+    return slots;
+}
+- (NSArray<NSString *> *)assignmentNames:(NSArray<NSNumber *> *)slots {
     NSMutableArray<NSString *> *names=[NSMutableArray array];
-    for(int i=0;i<PRESET_COUNT;i++) if(mask&(1u<<i))
+    for(NSNumber *slot in slots) {
+        int i=slot.intValue;
         [names addObject:[NSString stringWithFormat:@"%d · %@",i+1,_prefs[i][@"name"]]];
+    }
     return names;
 }
-- (void)commitAssignment:(NSInteger)i mode:(Jack)mode settings:(NSString *)settings expected:(unsigned)expected previous:(Jack)previous {
+- (void)commitAssignment:(NSInteger)i mode:(Jack)mode settings:(NSString *)settings expected:(NSArray<NSNumber *> *)expected previous:(Jack)previous {
     [self observeRoute];
-    if(![self canPlayPreset] || _stable!=mode || ![settings isEqual:_prefs[i][@"settings"]] ||
-       !peq_move_assignment(mode,_binding,_ready,(int)i,expected,previous)) {
+    NSMutableData *snapshot=[NSMutableData dataWithLength:expected.count*sizeof(size_t)];
+    size_t *indices=snapshot.mutableBytes;
+    for(NSUInteger k=0;k<expected.count;k++) indices[k]=expected[k].unsignedIntegerValue;
+    if(i<0 || i>=_slotCount || ![self canPlayPreset] || _stable!=mode || ![settings isEqual:_prefs[i][@"settings"]] ||
+       !peq_move_assignment(mode,_binding,_ready,(size_t)_slotCount,(size_t)i,indices,expected.count,previous)) {
         NSAlert *alert=[NSAlert new]; alert.messageText=@"Assignment wasn't changed";
         alert.informativeText=@"The jack mode or presets changed. Check the current mode and try again.";
         [alert beginSheetModalForWindow:_window completionHandler:nil]; return;
     }
-    for(int k=0;k<PRESET_COUNT;k++) {
+    for(int k=0;k<_slotCount;k++) {
         if(_binding[k]!=JACK_UNKNOWN) _prefs[k][@"mode"]=@(_binding[k]);
         else [_prefs[k] removeObjectForKey:@"mode"];
     }
     [self save]; [self evaluate];
 }
 - (void)confirmAssignment:(NSInteger)i mode:(Jack)mode settings:(NSString *)settings {
-    if(i<0 || i>=PRESET_COUNT || !_ready[i] || ![settings isEqual:_prefs[i][@"settings"]]) return;
-    unsigned expected=peq_assignment_slots(mode,_binding), others=expected&~(1u<<i);
+    if(i<0 || i>=_slotCount || !_ready[i] || ![settings isEqual:_prefs[i][@"settings"]]) return;
+    NSArray<NSNumber *> *expected=[self assignmentSlots:mode];
+    NSMutableArray<NSNumber *> *others=[expected mutableCopy]; [others removeObject:@(i)];
     Jack previous=_binding[i];
-    if(!others && previous==mode) return;
-    if(!others && previous==JACK_UNKNOWN) {
+    if(!others.count && previous==mode) return;
+    if(!others.count && previous==JACK_UNKNOWN) {
         [self commitAssignment:i mode:mode settings:settings expected:expected previous:previous]; return;
     }
     NSAlert *ask=[NSAlert new]; ask.messageText=@"Move the auto-switch assignment?";
     NSMutableArray<NSString *> *lines=[NSMutableArray array];
-    if(others) [lines addObject:[NSString stringWithFormat:@"%@ is currently assigned to %@.",LabelFor(mode),
+    if(others.count) [lines addObject:[NSString stringWithFormat:@"%@ is currently assigned to %@.",LabelFor(mode),
         [[self assignmentNames:others] componentsJoinedByString:@", "]]];
     if(previous!=JACK_UNKNOWN && previous!=mode) [lines addObject:[NSString stringWithFormat:@"This also clears %@ from the selected preset.",LabelFor(previous)]];
     [lines addObject:[NSString stringWithFormat:@"Assign %@ to %ld · %@ instead?",LabelFor(mode),(long)i+1,_prefs[i][@"name"]]];
@@ -811,14 +887,14 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSPopUpButton *presets=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,270,28) pullsDown:NO];
     [presets setAccessibilityLabel:@"Preset to assign"];
     NSMutableDictionary<NSNumber *,NSString *> *choices=[NSMutableDictionary dictionary];
-    for(int i=0;i<PRESET_COUNT;i++) if(_ready[i]) {
+    for(int i=0;i<_slotCount;i++) if(_ready[i]) {
         NSString *title=[NSString stringWithFormat:@"%d · %@",i+1,_prefs[i][@"name"]];
         [presets addItemWithTitle:title]; [presets itemAtIndex:presets.numberOfItems-1].tag=i; choices[@(i)]=_prefs[i][@"settings"];
     }
     if(!presets.numberOfItems) return;
-    unsigned assigned=peq_assignment_slots(mode,_binding);
-    if(assigned && !(assigned&(assigned-1))) {
-        for(NSMenuItem *item in presets.itemArray) if(assigned&(1u<<item.tag)) { [presets selectItem:item]; break; }
+    NSArray<NSNumber *> *assigned=[self assignmentSlots:mode];
+    if(assigned.count==1) {
+        for(NSMenuItem *item in presets.itemArray) if(assigned.firstObject.integerValue==item.tag) { [presets selectItem:item]; break; }
     }
     NSAlert *ask=[NSAlert new]; ask.messageText=[NSString stringWithFormat:@"Assign a preset to %@",LabelFor(mode)];
     ask.informativeText=@"This sets the preset for the jack mode shown, not for a particular headphone model.";
@@ -830,12 +906,12 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }];
 }
 - (void)removeAssignment:(NSMenuItem *)item {
-    NSInteger i=item.tag; if(i<0 || i>=PRESET_COUNT || _binding[i]==JACK_UNKNOWN) return;
+    NSInteger i=item.tag; if(i<0 || i>=_slotCount || _binding[i]==JACK_UNKNOWN) return;
     _binding[i]=JACK_UNKNOWN; [_prefs[i] removeObjectForKey:@"mode"]; [self save]; [self evaluate];
 }
 - (void)removePreset:(NSMenuItem *)item {
     NSInteger i=item.tag;
-    if(i<0 || i>=PRESET_COUNT || !_ready[i])return;
+    if(i<0 || i>=_slotCount || !_ready[i])return;
     NSString *settings=_prefs[i][@"settings"];
     NSAlert *ask=[NSAlert new]; ask.messageText=[NSString stringWithFormat:@"Remove the PEQ file from preset %ld?",(long)i+1];
     ask.informativeText=@"The imported copy and its auto-switch assignment will be removed. The original file and slot number will stay unchanged.";
@@ -855,7 +931,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)choose:(NSButton *)b { [self selectSlot:b.tag]; [self refresh]; }
 - (void)chooseMenuItem:(NSMenuItem *)item {
     NSInteger i=item.tag;
-    if(i<0 || i>=PRESET_COUNT) return;
+    if(i<0 || i>=_slotCount) return;
     if(_ready[i]) [self observeRoute];
     switch(peq_slot_action(_ready[i],[self canPlayPreset])) {
         case SLOT_IMPORT: [self importSlot:i useOnSuccess:YES requiresEmptySlot:NO]; break;
@@ -864,7 +940,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }
 }
 - (void)selectSlot:(NSInteger)i {
-    if(i<0 || i>=PRESET_COUNT || !_ready[i]) return;
+    if(i<0 || i>=_slotCount || !_ready[i]) return;
     [self observeRoute];
     if(![self canPlayPreset]) return;
     _fault=nil; _manual=(int)i; _armed=YES; [self evaluate];
@@ -887,7 +963,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)applicationWillTerminate:(NSNotification *)n {
     (void)n; _terminating=YES; [_fallback invalidate]; [_settle invalidate]; [self stopAudio];
     if(_recordMonitor) { [NSEvent removeMonitor:_recordMonitor]; _recordMonitor=nil; }
-    for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) [self dropShortcut:i];
+    for(unsigned i=0;i<_shortcutCount;i++) [self dropShortcut:i];
     if(_hotHandler) RemoveEventHandler(_hotHandler);
     [self watchOutput:_observedOutput add:NO]; [self watchSystem:NO];
 }
@@ -934,8 +1010,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     AudioDeviceID output=_route.candidate.out;
     double hz=_route.candidate.hz;
     Jack j=builtin?_stable:JACK_UNKNOWN;
-    bool ready[PRESET_COUNT]; for(int i=0;i<PRESET_COUNT;i++) ready[i]=_ready[i];
-    int pick=peq_choose(j,_binding,ready,_manual,!_armed || _sleeping || !builtin);
+    int pick=(int)peq_choose(j,_binding,_ready,(size_t)_slotCount,_manual,!_armed || _sleeping || !builtin);
     if(pick==_active) return;
     [self stopAudio];
     if(pick>=0) {
@@ -953,8 +1028,13 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(!button) return;
     int slot=_active>=0 && _engine.wet ? _active+1 : 0;
     NSAppearanceName style=[button.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
-    NSString *name=[NSString stringWithFormat:@"Badge-%@-%d",[style isEqualToString:NSAppearanceNameDarkAqua]?@"dark":@"light",slot];
-    if(![_badgeName isEqualToString:name]) {
+    NSString *name=[NSString stringWithFormat:@"Badge-%@-%d",[style isEqualToString:NSAppearanceNameDarkAqua]?@"dark":@"light",MIN(slot,10)];
+    if(slot>10) {
+        if(![_badgeName isEqualToString:@"active-high-slot"]) {
+            button.image=[NSImage imageWithSystemSymbolName:@"waveform.circle.fill" accessibilityDescription:@"EQ active"];
+            _badgeName=@"active-high-slot";
+        }
+    } else if(![_badgeName isEqualToString:name]) {
         NSURL *one=[NSBundle.mainBundle URLForResource:name withExtension:@"png"];
         NSURL *two=[NSBundle.mainBundle URLForResource:[name stringByAppendingString:@"@2x"] withExtension:@"png"];
         CGFloat width=slot>=10?25:22;
@@ -984,32 +1064,33 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _note.toolTip=_note.stringValue;
     [self updateStatusIcon];
     BOOL anyReady=NO;
-    unsigned low=peq_assignment_slots(JACK_LOW,_binding), high=peq_assignment_slots(JACK_HIGH,_binding);
-    for(int i=0;i<PRESET_COUNT;i++) {
+    NSArray<NSNumber *> *low=[self assignmentSlots:JACK_LOW], *high=[self assignmentSlots:JACK_HIGH];
+    [self rebuildPresetRows];
+    for(NSNumber *key in _displayedSlots) {
+        int i=key.intValue;
         BOOL ready=_ready[i], selected=wet && _active==i;
         anyReady|=ready;
         NSString *name=_prefs[i][@"name"];
-        NSString *defaultName=[NSString stringWithFormat:@"Headphone %d",i+1];
-        _name[i].stringValue=ready?name:[name isEqual:defaultName]?@"Empty slot":name;
-        _name[i].textColor=ready?NSColor.labelColor:NSColor.secondaryLabelColor;
+        _name[@(i)].stringValue=ready?name:@"Empty slot";
+        _name[@(i)].textColor=ready?NSColor.labelColor:NSColor.secondaryLabelColor;
         NSString *file=_prefs[i][@"file"]?:@"Imported file";
-        _name[i].toolTip=ready?[NSString stringWithFormat:@"%@ · %@ · %zu bands · %+.1f dB preamp",name,file,_profiles[i].count,_profiles[i].preamp]:@"Import a parametric EQ correction into this slot.";
-        Jack mode=_binding[i]; unsigned mask=mode==JACK_LOW?low:mode==JACK_HIGH?high:0;
-        _info[i].stringValue=!ready?@"":!mask?@"Not assigned":
-            [NSString stringWithFormat:@"%@%@",LabelFor(mode),(mask&(mask-1))?@" (manual only)":@""];
-        _info[i].toolTip=_info[i].stringValue;
-        _choose[i].toolTip=[self tip:[NSString stringWithFormat:@"Apply preset %d: %@",i+1,name] action:(unsigned)i+1];
-        [_choose[i] setAccessibilityLabel:ready?[NSString stringWithFormat:@"Apply preset %d, %@",i+1,name]:[NSString stringWithFormat:@"Preset %d is empty",i+1]];
-        _choose[i].state=selected?NSControlStateValueOn:NSControlStateValueOff;
-        _choose[i].enabled=supported && ready;
-        _presetRows[i].fillColor=selected?[NSColor.selectedContentBackgroundColor colorWithAlphaComponent:.10]:NSColor.controlBackgroundColor;
-        _actions[i].title=ready?@"⋯":@"Import…";
-        _actions[i].toolTip=ready?@"Preset actions":@"Import from a file or paste parametric EQ text";
-        [_actions[i] setAccessibilityLabel:[NSString stringWithFormat:ready?@"Actions for preset %d":@"Import into preset %d",i+1]];
+        _name[@(i)].toolTip=ready?[NSString stringWithFormat:@"%@ · %@ · %zu bands · %+.1f dB preamp",name,file,_profiles[i].count,_profiles[i].preamp]:@"Import a parametric EQ correction into this slot.";
+        Jack mode=_binding[i]; NSUInteger assigned=mode==JACK_LOW?low.count:mode==JACK_HIGH?high.count:0;
+        _info[@(i)].stringValue=!ready?@"":!assigned?@"Not assigned":
+            [NSString stringWithFormat:@"%@%@",LabelFor(mode),assigned>1?@" (manual only)":@""];
+        _info[@(i)].toolTip=_info[@(i)].stringValue;
+        _choose[@(i)].toolTip=[self tip:[NSString stringWithFormat:@"Apply preset %d: %@",i+1,name] action:(unsigned)i+1];
+        [_choose[@(i)] setAccessibilityLabel:ready?[NSString stringWithFormat:@"Apply preset %d, %@",i+1,name]:[NSString stringWithFormat:@"Preset %d is empty",i+1]];
+        _choose[@(i)].state=selected?NSControlStateValueOn:NSControlStateValueOff;
+        _choose[@(i)].enabled=supported && ready;
+        _presetRows[@(i)].fillColor=selected?[NSColor.selectedContentBackgroundColor colorWithAlphaComponent:.10]:NSColor.controlBackgroundColor;
+        _actions[@(i)].title=ready?@"⋯":@"Import…";
+        _actions[@(i)].toolTip=ready?@"Preset actions":@"Choose by model, import a file, or paste parametric EQ text";
+        [_actions[@(i)] setAccessibilityLabel:[NSString stringWithFormat:ready?@"Actions for preset %d":@"Import into preset %d",i+1]];
     }
     for(int k=0;k<2;k++) {
-        unsigned mask=k?high:low;
-        NSString *summary=!mask?@"Not assigned":(mask&(mask-1))?@"Multiple presets (manual only)":[self assignmentNames:mask].firstObject;
+        NSArray<NSNumber *> *slots=k?high:low;
+        NSString *summary=!slots.count?@"Not assigned":slots.count>1?@"Multiple presets (manual only)":[self assignmentNames:slots].firstObject;
         _modeSummary[k].stringValue=[NSString stringWithFormat:@"%@: %@",LabelFor(k?JACK_HIGH:JACK_LOW),summary];
         _modeSummary[k].toolTip=_modeSummary[k].stringValue;
     }
@@ -1024,7 +1105,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         item.target=self; [self showKey:0 on:item];
     }
     if(showToggle && anyReady) [_menu addItem:NSMenuItem.separatorItem];
-    for(int i=0;i<PRESET_COUNT;i++) {
+    for(int i=0;i<_slotCount;i++) {
         if(!_ready[i])continue;
         SlotAction action=peq_slot_action(_ready[i],supported);
         NSString *name=[NSString stringWithFormat:@"%d · %@",i+1,_prefs[i][@"name"]];

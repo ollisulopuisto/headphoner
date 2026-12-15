@@ -126,27 +126,36 @@ Jack jack_mode(const char *s) {
     if(!strcmp(s,"High Impedance")) return JACK_HIGH;
     return JACK_OTHER;
 }
-unsigned peq_assignment_slots(Jack mode,const Jack bindings[PRESET_COUNT]) {
+size_t peq_assignment_count(Jack mode,const Jack *bindings,size_t count) {
     if(mode!=JACK_LOW && mode!=JACK_HIGH) return 0;
-    unsigned mask=0;
-    for(int i=0;i<PRESET_COUNT;i++) if(bindings[i]==mode) mask|=1u<<i;
-    return mask;
+    size_t matches=0;
+    for(size_t i=0;i<count;i++) if(bindings[i]==mode) matches++;
+    return matches;
 }
-bool peq_move_assignment(Jack mode,Jack bindings[PRESET_COUNT],const bool ready[PRESET_COUNT],
-                         int slot,unsigned expected,Jack previous) {
-    if((mode!=JACK_LOW && mode!=JACK_HIGH) || slot<0 || slot>=PRESET_COUNT || !ready[slot] ||
-       bindings[slot]!=previous || peq_assignment_slots(mode,bindings)!=expected) return false;
-    for(int i=0;i<PRESET_COUNT;i++) if(expected&(1u<<i)) bindings[i]=JACK_UNKNOWN;
+bool peq_move_assignment(Jack mode,Jack *bindings,const bool *ready,size_t count,
+                         size_t slot,const size_t *expected,size_t expected_count,Jack previous) {
+    if((mode!=JACK_LOW && mode!=JACK_HIGH) || slot>=count || !ready[slot] || bindings[slot]!=previous) return false;
+    size_t seen=0;
+    for(size_t i=0;i<count;i++) if(bindings[i]==mode) {
+        if(seen==expected_count || expected[seen++]!=i) return false;
+    }
+    if(seen!=expected_count) return false;
+    for(size_t i=0;i<expected_count;i++) bindings[expected[i]]=JACK_UNKNOWN;
     bindings[slot]=mode;
     return true;
 }
-int peq_choose(Jack j,const Jack b[PRESET_COUNT],const bool ready[PRESET_COUNT],int manual,bool bypass) {
+ptrdiff_t peq_choose(Jack j,const Jack *b,const bool *ready,size_t count,ptrdiff_t manual,bool bypass) {
     if(bypass || j==JACK_EMPTY || j==JACK_UNKNOWN) return -1;
-    if(manual>=0 && manual<PRESET_COUNT && ready[manual]) return manual;
+    if(manual>=0 && (size_t)manual<count && ready[manual]) return manual;
     if(j!=JACK_LOW && j!=JACK_HIGH) return -1;
-    int match=-1;
-    for(int i=0;i<PRESET_COUNT;i++) if(b[i]==j) { if(match>=0) return -1; match=i; }
+    ptrdiff_t match=-1;
+    for(size_t i=0;i<count;i++) if(b[i]==j) { if(match>=0) return -1; match=(ptrdiff_t)i; }
     return match>=0 && ready[match] ? match : -1;
+}
+
+size_t peq_next_import_slot(const bool *ready, size_t count) {
+    for(size_t i=0;i<count;i++) if(!ready[i]) return i;
+    return count;
 }
 
 SlotAction peq_slot_action(bool ready,bool canPlay) {

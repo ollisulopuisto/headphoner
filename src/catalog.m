@@ -55,7 +55,6 @@ static NSArray<NSDictionary *> *LoadCatalog(void) {
 }
 
 @implementation JPCatalogPicker {
-    NSInteger _slot;
     NSPanel *_panel;
     NSSearchField *_search;
     NSTextField *_count, *_credit;
@@ -64,8 +63,8 @@ static NSArray<NSDictionary *> *LoadCatalog(void) {
     NSArray<NSDictionary *> *_rows, *_visible;
     NSDictionary *_chosen;
 }
-- (instancetype)initWithSlot:(NSInteger)slot {
-    if((self=[super init])) { _slot=slot; _rows=LoadCatalog(); _visible=_rows; }
+- (instancetype)init {
+    if((self=[super init])) { _rows=LoadCatalog(); _visible=_rows; }
     return self;
 }
 - (void)beginForWindow:(NSWindow *)window completion:(void (^)(JPCatalogAction,NSDictionary *))completion {
@@ -90,7 +89,7 @@ static NSArray<NSDictionary *> *LoadCatalog(void) {
     _source=[NSButton buttonWithTitle:@"Source & License…" target:self action:@selector(showSources:)];
     NSButton *fallback=[NSButton buttonWithTitle:@"Paste or Import a File…" target:self action:@selector(fallbackMenu:)];
     NSButton *cancel=[NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)]; cancel.keyEquivalent=@"\033";
-    _add=[NSButton buttonWithTitle:[NSString stringWithFormat:@"Add to Slot %ld",(long)_slot+1] target:self action:@selector(add:)];
+    _add=[NSButton buttonWithTitle:@"Add to New Slot" target:self action:@selector(add:)];
     _add.keyEquivalent=@"\r";
     for(NSView *v in @[heading,hint,_search,_count,scroll,_credit,_source,fallback,cancel,_add]) {
         v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v];
