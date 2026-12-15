@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "engine.h"
+#import "catalog.h"
 #include "route.h"
 #include "shortcut.h"
 #include "selkea.h"
@@ -101,6 +102,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSWindow *_pasteWindow;
     NSTextView *_pasteView;
     NSWindow *_onboardWindow;
+    JPCatalogPicker *_catalogPicker;
 #ifdef JP_SPARKLE
     SPUStandardUpdaterController *_updates;
     BOOL _updateAuthorized, _installingUpdate;
@@ -532,10 +534,13 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(i<0 || i>=PRESET_COUNT) return;
     NSMenu *m=[NSMenu new]; BOOL ready=_ready[i];
     if(ready) [self addPresetAction:m title:@"Rename…" action:@selector(renamePreset:) slot:i];
+    if(!ready) [self addPresetAction:m title:@"Choose by Model…" action:@selector(presetImportCatalog:) slot:i];
     [self addPresetAction:m title:ready?@"Replace from File…":@"Import File…" action:@selector(presetImportFile:) slot:i];
     [self addPresetAction:m title:ready?@"Paste Replacement…":@"Paste Text…" action:@selector(presetImportPaste:) slot:i];
     if(!ready) [self addPresetAction:m title:@"Rename…" action:@selector(renamePreset:) slot:i];
     if(ready) {
+        if([_prefs[i][@"catalog_source"] isKindOfClass:NSString.class])
+            [self addPresetAction:m title:@"Preset Source…" action:@selector(showPresetSource:) slot:i];
         if(_binding[i]!=JACK_UNKNOWN) [self addPresetAction:m title:@"Remove assignment" action:@selector(removeAssignment:) slot:i];
         [m addItem:NSMenuItem.separatorItem];
         [self addPresetAction:m title:@"Remove Imported Copy…" action:@selector(removePreset:) slot:i];
@@ -560,6 +565,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     }
     BOOL wasReady=_ready[i];
     _profiles[i]=q; _ready[i]=YES; _prefs[i][@"settings"]=text; _prefs[i][@"file"]=source;
+    [_prefs[i] removeObjectsForKeys:@[@"catalog_id",@"catalog_source"]];
     if(wasReady) { _binding[i]=JACK_UNKNOWN; [_prefs[i] removeObjectForKey:@"mode"]; }
     if(_active==i) { [self stopAudio]; _manual=-1; }
     [self save]; [self syncShortcuts];
@@ -627,20 +633,79 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     for(int i=0;i<PRESET_COUNT;i++) if(!_ready[i]) return i;
     return -1;
 }
+- (void)showPresetSource:(NSMenuItem *)item {
+    NSInteger i=item.tag;
+    if(i<0 || i>=PRESET_COUNT || !_ready[i] || ![_prefs[i][@"catalog_source"] isKindOfClass:NSString.class]) return;
+    NSURLComponents *source=[NSURLComponents componentsWithString:_prefs[i][@"catalog_source"]];
+    NSURL *url=([source.scheme isEqualToString:@"https"] && [source.host isEqualToString:@"www.dropbox.com"] &&
+        !source.user && !source.password && !source.port && !source.fragment &&
+        [source.path.pathExtension.lowercaseString isEqualToString:@"pdf"])?source.URL:nil;
+    NSAlert *alert=[NSAlert new]; alert.messageText=@"Preset by oratory1990";
+    alert.informativeText=@"From OPRA's direct oratory1990 collection, shared under CC BY-SA 4.0. Headphoner converted the filter settings to its local format.";
+    [alert addButtonWithTitle:@"Done"];
+    if(url) [alert addButtonWithTitle:@"Open Original PDF in Browser"];
+    [alert beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response){
+        if(url && response==NSAlertSecondButtonReturn) [NSWorkspace.sharedWorkspace openURL:url];
+    }];
+}
+- (void)addCatalogPreset:(NSDictionary *)row slot:(NSInteger)i {
+    if(i<0 || i>=PRESET_COUNT || !row || ![self requireEmptyImportSlot:i inWindow:_window]) return;
+    NSString *text=row[@"peq"], *title=row[@"title"];
+    const char *bytes=text.UTF8String;
+    NSUInteger length=[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    Profile profile;
+    if(!bytes || !length || length>131072 || memchr(bytes,0,length) || !peq_parse(bytes,&profile,NULL,0)) {
+        NSAlert *a=[NSAlert new]; a.messageText=@"Could not add this preset";
+        a.informativeText=@"This correction uses settings Headphoner cannot read. No preset or audio changed.";
+        [a beginSheetModalForWindow:_window completionHandler:nil]; return;
+    }
+    NSMutableDictionary *saved=_prefs[i];
+    NSString *defaultName=[NSString stringWithFormat:@"Headphone %ld",(long)i+1];
+    if([saved[@"name"] isEqual:defaultName]) saved[@"name"]=title;
+    saved[@"settings"]=text; saved[@"file"]=@"oratory1990 via OPRA";
+    saved[@"catalog_id"]=row[@"id"]; saved[@"catalog_source"]=row[@"source"];
+    _profiles[i]=profile; _ready[i]=YES;
+    _binding[i]=JACK_UNKNOWN; [saved removeObjectForKey:@"mode"];
+    // Adding stores settings only. Never select, re-evaluate the audio route, or arm EQ here.
+    [self save]; [self syncShortcuts]; [self refresh];
+}
+- (void)openCatalogForSlot:(NSInteger)i {
+    if(i<0 || i>=PRESET_COUNT || _catalogPicker || _window.attachedSheet || ![self requireEmptyImportSlot:i inWindow:_window]) return;
+    _catalogPicker=[[JPCatalogPicker alloc] initWithSlot:i];
+    __weak JackApp *weakSelf=self;
+    [_catalogPicker beginForWindow:_window completion:^(JPCatalogAction action,NSDictionary *row){
+        dispatch_async(dispatch_get_main_queue(), ^{
+            JackApp *owner=weakSelf; if(!owner) return; owner->_catalogPicker=nil;
+            if(action==JPCatalogAdd) [owner addCatalogPreset:row slot:i];
+            else if((action==JPCatalogPaste || action==JPCatalogFile) && [owner requireEmptyImportSlot:i inWindow:owner->_window]) {
+                if(action==JPCatalogPaste) [owner showPaste:i requiresEmptySlot:YES];
+                else [owner importSlot:i useOnSuccess:NO requiresEmptySlot:YES];
+            }
+        });
+    }];
+}
+- (void)presetImportCatalog:(NSMenuItem *)item { [self openCatalogForSlot:item.tag]; }
+- (void)onboardCatalog:(id)sender {
+    (void)sender; NSInteger i=[self firstEmptySlot];
+    [_onboardWindow close]; [self showWindow:nil];
+    if(i>=0) [self openCatalogForSlot:i];
+}
 - (void)showOnboarding:(id)sender {
     (void)sender;
     if(!_onboardWindow) {
-        _onboardWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,380,196)
+        _onboardWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,470,186)
            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         _onboardWindow.title=@"Welcome to Headphoner"; _onboardWindow.releasedWhenClosed=NO; [_onboardWindow center];
-        NSTextField *head=Label(@"Find your headphones",15,NSFontWeightSemibold);
-        NSTextField *note=Label(@"Add a correction from autoeq.app to get started. EQ stays off until you apply a preset yourself.",11,NSFontWeightRegular);
+        NSTextField *head=Label(@"Add a headphone preset",17,NSFontWeightSemibold);
+        NSTextField *note=Label(@"Choose an offline preset, or bring your own parametric EQ. EQ stays off until you apply a preset.",12,NSFontWeightRegular);
         note.textColor=NSColor.secondaryLabelColor; note.lineBreakMode=NSLineBreakByWordWrapping;
-        [note.widthAnchor constraintEqualToConstant:330].active=YES;
+        [note.widthAnchor constraintEqualToConstant:408].active=YES;
         NSButton *paste=JPButton(@"Paste Text…",self,@selector(onboardPaste:));
         NSButton *file=JPButton(@"Import File…",self,@selector(onboardFile:));
         NSButton *skip=JPButton(@"Skip",self,@selector(onboardSkip:)); skip.controlSize=NSControlSizeSmall;
-        NSStackView *actions=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[skip,paste,file]);
+        NSButton *catalog=JPButton(@"Choose by Model…",self,@selector(onboardCatalog:));
+        catalog.keyEquivalent=@"\r";
+        NSStackView *actions=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[skip,paste,file,catalog]);
         NSView *root=_onboardWindow.contentView;
         for(NSView *v in @[head,note,actions]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
         [NSLayoutConstraint activateConstraints:@[
@@ -758,7 +823,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         if(self->_active==i) [self stopAudio];
         if(self->_manual==i) self->_manual=-1;
         self->_ready[i]=NO; self->_binding[i]=JACK_UNKNOWN;
-        [self->_prefs[i] removeObjectsForKeys:@[@"settings",@"file",@"mode"]];
+        [self->_prefs[i] removeObjectsForKeys:@[@"settings",@"file",@"mode",@"catalog_id",@"catalog_source"]];
         [self save]; [self syncShortcuts]; [self evaluate];
     }];
 }
