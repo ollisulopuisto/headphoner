@@ -1,0 +1,19 @@
+Headphoner's offline headphone EQ catalog
+
+Preset creator: oratory1990 (Konstantin Davy)
+Source collection: Open Profiles for Revealing Audio (OPRA)
+https://github.com/opra-project/OPRA
+Source revision: 0b88ecd4e2bef7cf69fd5d50f1d06fb586c10865
+https://github.com/opra-project/OPRA/tree/0b88ecd4e2bef7cf69fd5d50f1d06fb586c10865
+
+Each catalog entry keeps the creator, OPRA source path and original preset PDF URL.
+Includes only selected entries from OPRA's direct oratory1990 Harman-target import.
+Does not include AutoEq-generated results, raw measurements, PDFs, targets, or artwork.
+
+Headphoner selected the source-linked compatible records, restructured the catalog,
+and converted the same filter values to its local parametric EQ text format.
+The adapted catalog data is licensed under CC BY-SA 4.0; see CC-BY-SA-4.0.txt.
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The license applies to catalog data, not the Headphoner application code.
+No endorsement by oratory1990 or OPRA is implied.

@@ -27,6 +27,8 @@ else
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/*.png Resources/Headphoner.icns "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/Catalog"
+cp Resources/Catalog/{Oratory1990.json,CC-BY-SA-4.0.txt,Credits.txt} "$app/Contents/Resources/Catalog/"
 plist="$app/Contents/Info.plist"
 cp Info.plist "$plist"
 extra=()
@@ -44,7 +46,7 @@ if [[ "$mode" == --with-updater ]]; then
   extra=(-DJP_SPARKLE -F "$app/Contents/Frameworks" -framework Sparkle -Wl,-rpath,@executable_path/../Frameworks)
 fi
 xcrun --sdk macosx clang -isysroot "$sdk" -mmacosx-version-min=14.2 -std=gnu17 -O2 -Wall -Wextra -Werror \
-  -fobjc-arc src/app.m src/engine.m src/peq.c -framework AppKit -framework Foundation -framework CoreAudio \
+  -fobjc-arc src/app.m src/catalog.m src/engine.m src/peq.c -framework AppKit -framework Foundation -framework CoreAudio \
   -framework IOKit -framework Carbon ${extra[@]+"${extra[@]}"} -o "$app/Contents/MacOS/Headphoner"
 if [[ "$mode" == --with-updater ]]; then
   sign() { /usr/bin/codesign --force --timestamp --options runtime --sign "$HEADPHONER_SIGN_IDENTITY" "$1"; }

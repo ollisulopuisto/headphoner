@@ -35,6 +35,14 @@ The headphone icon opens the menu. Plain headphones mean bypass; green with an o
 
 Works with UTF-8 text and `Preamp: -6.0 dB` plus normal `Filter n: ON PK Fc 1000 Hz Gain -4 dB Q 1.0` lines. The prototype supports PK, LS, HS, LP, HP, NO, AP and BP, up to 32 enabled bands. Uses the supplied Q for shelves (defaults to 0.7071 when omitted), not a shelf-slope field. It does not silently approximate unknown syntax or types. Does not import `GraphicEQ`, `Include`, per-channel instructions, or raw convolution data. Presets and the exact imported text are copied to normal local app preferences; no access to the source file is needed after import.
 
+## Choose a preset by headphone model
+
+Choose **Choose by Model…** from Welcome or an empty slot's **Import…** menu. Search for a model or brand, check the exact model and any variant in its name, then use **Add to Slot**. Adding a preset does not start EQ or assign it to a jack mode. If there is no match, paste parametric text or import a local file instead. No matching or lookup happens over the network.
+
+The included catalog contains 648 selected Harman-target presets authored by oratory1990 and distributed through OPRA. It contains EQ settings and credits only, not AutoEq results, raw measurements, photos, or the original PDFs. **Source & License…** shows the credits, includes the full [CC BY-SA 4.0 text](Resources/Catalog/CC-BY-SA-4.0.txt), and can open an original source in your browser on request. See [catalog credits and provenance](Resources/Catalog/Credits.txt). The adapted data retains CC BY-SA 4.0 independently of the app code.
+
+To reproduce the catalog from a clean local OPRA checkout at the pinned revision in Credits, run `python3 -I scripts/build_oratory_catalog.py /path/to/OPRA Resources/Catalog` and `./tests/run.sh`. This workflow does not fetch data at app build or runtime.
+
 ## Optional Terminal logs
 
 Launch the **bundle**, not its inner executable, for logging and normal permission attribution. From this directory:
@@ -81,7 +89,7 @@ Native check: confirm the old preset and its jack mapping are still in place. Im
 
 Each slot's **Import…** is now a menu: the existing file picker, or **Paste Text…** for parametric EQ text copied straight from autoeq.app (no save-a-file step). Pasted text goes through the same parser, validation, local preference copy and taught-mapping reset as a file import.
 
-On first launch with no imported presets, a Welcome window offers **Paste Text…**, **Import File…** (both target the first empty slot; existing presets are never overwritten) or **Skip**. EQ stays off until you apply a preset yourself.
+On first launch with no imported presets, a Welcome window offers **Choose by Model…**, **Paste Text…**, **Import File…** (all target the first empty slot; existing presets are never overwritten) or **Skip**. EQ stays off until you apply a preset yourself.
 
 Native import check: in a fresh test profile, open **Paste Text…** from Welcome. Use Manage Presets to import `examples/cut-test.txt` into the same slot while the paste window is open, then submit valid PEQ text in the paste window. The file preset should remain untouched and the paste window should explain that the slot is now in use. Also check that Cancel or switching to a different slot clears the draft, and that a successful paste into an empty slot persists after quit and reopen.
 
