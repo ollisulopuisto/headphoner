@@ -11,3 +11,7 @@ ${CC:-cc} -std=gnu17 -Wall -Wextra -Werror -O2 src/peq.c tests/catalog_check.c -
 python3 -I tests/test_catalog.py "$catalog"
 
 python3 -I tests/test_benchmark_audio.py
+if [[ $(uname -s) == Darwin ]]; then
+    xcrun --sdk macosx clang -std=gnu17 -Wall -Wextra -Werror -fobjc-arc tests/preset_prefs.m -framework Foundation -o "$out"
+    "$out"
+fi
