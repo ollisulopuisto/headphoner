@@ -23,6 +23,13 @@ int main(void) {
     Profile p; char err[256];
     assert(peq_parse("\xef\xbb\xbf# AutoEq\r\nPreamp: -5.5 dB\r\nFilter 1: ON PK Fc 1000 Hz Gain -12 dB Q 1\r\nFilter 2: OFF PK Fc 200 Hz Gain 23 dB Q 1\r\n",&p,err,sizeof err));
     assert(p.count==1 && p.preamp==-5.5 && p.bands[0].hz==1000);
+    // Synthetic AutoEq.app EqualizerAPO ParametricEq export: no catalog data.
+    assert(peq_parse("Preamp: -4.20 dB\n"
+                     "Filter 1: ON LSC Fc 105.0 Hz Gain 3.0 dB Q 0.70\n"
+                     "Filter 2: ON PK Fc 380.0 Hz Gain -2.0 dB Q 1.23\n"
+                     "Filter 3: ON HSC Fc 9600.0 Hz Gain -1.5 dB Q 0.65\n",&p,err,sizeof err));
+    assert(p.count==3 && p.preamp==-4.20 && p.bands[0].kind==LSHELF && p.bands[0].q==0.70
+           && p.bands[1].kind==PEAK && p.bands[2].kind==HSHELF && p.bands[2].q==0.65);
     assert(peq_parse("Filter 1: ON LS Fc 150 Hz Gain 4 dB Q 0.71\n# comment",&p,err,sizeof err) && p.count==1);
     const char *reject[]={"", "GraphicEQ: 100 3", "Preamp: NaN dB", "Preamp: 99 dB", "Preamp: 0 dB\nPreamp: 0 dB", "Filter 1: ON PK Fc -1 Hz Gain 1 dB", "Filter 1: ON PK Fc 200 Hz Gain 1 dB Q 0", "Filter foo: ON HP Fc 200 Hz", "Filter 2: ON XYZ Fc 200 Hz", "Filter 4: ON PK Fc 100 Hz Q 1.0", "Filter 1: ON PK Fc 50 Hz Fc 100 Hz Gain 1 dB"};
     for(size_t i=0;i<sizeof reject/sizeof *reject;i++) assert(!peq_parse(reject[i],&p,err,sizeof err));

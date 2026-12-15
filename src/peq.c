@@ -21,6 +21,9 @@ static bool val(const char *s,double *v) {
     *v=strtod(s,&end); return !*end && isfinite(*v);
 }
 static bool kind(const char *s, Filter *v) {
+    // AutoEq's EqualizerAPO export uses the center-frequency shelf names.
+    if(!strcasecmp(s,"LSC")) { *v=LSHELF; return true; }
+    if(!strcasecmp(s,"HSC")) { *v=HSHELF; return true; }
     const char *names[]={"PK","LS","HS","LP","HP","NO","AP","BP"};
     for (int i=0;i<8;i++) if(!strcasecmp(s,names[i])) { *v=(Filter)i; return true; }
     return false;
@@ -54,7 +57,7 @@ bool peq_parse(const char *text,Profile *out,char *err,size_t cap) {
         if(n && !strcasecmp(kv[0],"OFF")) continue;
         if(n<2 || strcasecmp(kv[0],"ON") || p.count==PEQ_MAX) return bad(err,cap,"Line %u: expected ON and at most %d enabled bands.",line,PEQ_MAX);
         Band b={.q=.7071067811865476};
-        if(!kind(kv[1],&b.kind)) return bad(err,cap,"Line %u: unsupported filter type. Use PK, LS, HS, LP, HP, NO, AP or BP.",line);
+        if(!kind(kv[1],&b.kind)) return bad(err,cap,"Line %u: unsupported filter type. Use PK, LS/LSC, HS/HSC, LP, HP, NO, AP or BP.",line);
         bool hz=false,db=false,q=false;
         for(size_t i=2;i<n;) {
             if(!hz && !strcasecmp(kv[i],"Fc") && i+2<n && !strcasecmp(kv[i+2],"Hz") && val(kv[i+1],&b.hz)) {hz=true;i+=3;}
