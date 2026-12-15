@@ -28,7 +28,7 @@ The headphone icon opens the menu. Plain headphones mean bypass; green with an o
 
 
 1. Keep the built-in headphone output selected in macOS Sound settings. Plug in directly, keep the first test at a low, comfortable volume, and open Headphoner.
-2. Rename a slot (press Return), import a local Equalizer APO/AutoEq parametric `.txt` file, or use `examples/cut-test.txt` to test an audible cut. The example is **not** a headphone correction.
+2. Rename a slot (press Return), then use **Import…** to choose a local Equalizer APO/AutoEq parametric `.txt` file or paste PEQ text copied straight from autoeq.app. `examples/cut-test.txt` tests an audible cut. The example is **not** a headphone correction.
 3. Keep low-volume audio playing when you click **Use**. The app first verifies the tap sees a signal with direct playback still on. Only then does it try to switch to EQ; if the input is silent or the cut-over fails, it stays in or returns to bypass. A first tap start may ask for **System Audio Recording**. That access lets the app process playback in memory; it neither stores nor sends it. If access is denied, check **System Settings > Privacy & Security > Screen & System Audio Recording** before retrying. Do not give it microphone, location or screen capture permission for this prototype.
 4. **Teach jack** associates the current `Low Impedance` or `High Impedance` reading with that slot. It only auto-selects when **Enable EQ** is armed and exactly one taught slot matches. Use **Forget** to remove a mapping. Replacing a slot's PEQ file clears the mapping as a precaution.
 5. **Bypass** stops and removes the tap. Quitting also stops it. After quitting and reopening the app defaults to bypass. On unplug or a route change the manual choice is discarded. If two presets have the same reading, both show `manual only` and you choose either from the menu. Teach conflicting pairs before relying on automatic selection. A low-mode reading cannot identify a particular model if an unknown pair is plugged in. Missing or unsupported modes leave the tap off.
@@ -76,6 +76,14 @@ Global defaults: Control+Option+E toggles EQ; Control+Option+1–9 chooses slots
 Native check: confirm the old preset and its jack mapping are still in place. Import a test file into slot 10. In another app use the toggle and slot 10 shortcuts; confirm the numbered badge and Bypass behavior. Then edit or clear one binding and reopen Headphoner to confirm the change persists. The source, portable tests and bundle were checked; native global key handling, settings layout and actual audio on this build were not exercised here.
 
 0.3.1 hides the dropdown EQ toggle when the jack reports Unplugged; this does not disarm EQ or change its audio routing.
+
+## Unreleased: paste import and first-run onboarding
+
+Each slot's **Import…** is now a menu: the existing file picker, or **Paste Text…** for parametric EQ text copied straight from autoeq.app (no save-a-file step). Pasted text goes through the same parser, validation, local preference copy and taught-mapping reset as a file import.
+
+On first launch with no imported presets, a Welcome window offers **Paste Text…**, **Import File…** (both target the first empty slot; existing presets are never overwritten) or **Skip**. EQ stays off until you apply a preset yourself.
+
+Native import check: in a fresh test profile, open **Paste Text…** from Welcome. Use Manage Presets to import `examples/cut-test.txt` into the same slot while the paste window is open, then submit valid PEQ text in the paste window. The file preset should remain untouched and the paste window should explain that the slot is now in use. Also check that Cancel or switching to a different slot clears the draft, and that a successful paste into an empty slot persists after quit and reopen.
 
 ### Optional signed updater
 

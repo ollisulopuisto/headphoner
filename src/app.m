@@ -89,6 +89,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     BOOL _held[JP_SHORTCUT_ACTIONS],_hotError[JP_SHORTCUT_ACTIONS];
     NSInteger _recording;
     id _recordMonitor;
+    NSInteger _importSlot;
+    BOOL _pasteRequiresEmptySlot;
+    NSWindow *_pasteWindow;
+    NSTextView *_pasteView;
+    NSWindow *_onboardWindow;
 #ifdef JP_SPARKLE
     SPUStandardUpdaterController *_updates;
     BOOL _updateAuthorized, _installingUpdate;
@@ -136,7 +141,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         for(UInt32 i=0;i<n;i++) if(events[i].mSelector==kAudioDevicePropertyJackIsConnected || events[i].mSelector==kAudioDevicePropertyDataSource) { jackEvent=YES; break; }
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf routeEvent:jackEvent]; });
     };
-    [self watchSystem:YES]; [self observeRoute]; [self showWindow:nil];
+    [self watchSystem:YES]; [self observeRoute];
+    BOOL anyReady=NO;
+    for(int i=0;i<PRESET_COUNT;i++) if(_ready[i]) { anyReady=YES; break; }
+    if(!anyReady && ![NSUserDefaults.standardUserDefaults boolForKey:@"OnboardingDoneV1"]) [self showOnboarding:nil];
+    else [self showWindow:nil];
 }
 - (void)watchSystem:(BOOL)add {
     AudioObjectPropertySelector props[]={kAudioHardwarePropertyDefaultOutputDevice,kAudioHardwarePropertyDevices};
@@ -267,7 +276,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
         _name[i].target=self; _name[i].action=@selector(rename:); _name[i].tag=i;
         _name[i].font=[NSFont systemFontOfSize:SelkeaTextSm weight:NSFontWeightMedium];
         [_name[i].widthAnchor constraintEqualToConstant:128].active=YES;
-        NSButton *imp=JPButton(@"Import…",self,@selector(importFile:)); imp.tag=i;
+        NSButton *imp=JPButton(@"Import…",self,@selector(importMenu:)); imp.tag=i;
         _choose[i]=JPButton(@"Use",self,@selector(choose:)); _choose[i].tag=i;
         _teach[i]=JPButton(@"Teach",self,@selector(teach:)); _teach[i].tag=i;
         _forget[i]=JPButton(@"Forget",self,@selector(forget:)); _forget[i].tag=i;
@@ -464,8 +473,49 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _prefs[i][@"name"]=s; v.stringValue=s;
     [self save]; [self refresh];
 }
-- (void)importFile:(NSButton *)sender { [self importSlot:sender.tag useOnSuccess:NO]; }
-- (void)importSlot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess {
+- (void)importMenu:(NSButton *)sender {
+    NSInteger i=sender.tag;
+    if(i<0 || i>=PRESET_COUNT) return;
+    NSMenu *m=[NSMenu new];
+    for(NSString *title in @[@"Import File…",@"Paste Text…"]) {
+        NSMenuItem *item=[m addItemWithTitle:title action:@selector(importAction:) keyEquivalent:@""];
+        item.target=self; item.tag=i;
+    }
+    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,sender.bounds.size.height+4) inView:sender];
+}
+- (void)importAction:(NSMenuItem *)item {
+    NSInteger i=item.tag;
+    if(i<0 || i>=PRESET_COUNT) return;
+    if([item.menu indexOfItem:item]==0) [self importSlot:i useOnSuccess:NO requiresEmptySlot:NO];
+    else [self showPaste:i requiresEmptySlot:NO];
+}
+- (BOOL)importText:(NSString *)text source:(NSString *)source slot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess inWindow:(NSWindow *)window {
+    if(i<0 || i>=PRESET_COUNT) return NO;
+    Profile q;
+    char why[250]="Choose UTF-8 parametric EQ text up to 128 KB without embedded NUL bytes.";
+    NSUInteger length=[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    const char *bytes=length>0 && length<=131072?text.UTF8String:NULL;
+    if(!bytes || memchr(bytes,0,length) || !peq_parse(bytes,&q,why,sizeof why)) {
+        NSAlert *a=[NSAlert new]; a.messageText=@"Could not import that PEQ text"; a.informativeText=@(why);
+        [a beginSheetModalForWindow:window completionHandler:nil]; return NO;
+    }
+    BOOL wasReady=_ready[i];
+    _profiles[i]=q; _ready[i]=YES; _prefs[i][@"settings"]=text; _prefs[i][@"file"]=source;
+    if(wasReady) { _binding[i]=JACK_UNKNOWN; [_prefs[i] removeObjectForKey:@"mode"]; }
+    if(_active==i) { [self stopAudio]; _manual=-1; }
+    [self save]; [self syncShortcuts];
+    if(useOnSuccess && [self canPlayPreset]) [self selectSlot:i];
+    else [self evaluate];
+    return YES;
+}
+- (BOOL)requireEmptyImportSlot:(NSInteger)i inWindow:(NSWindow *)window {
+    if(!_ready[i]) return YES;
+    NSAlert *a=[NSAlert new]; a.messageText=@"That preset slot is no longer empty";
+    a.informativeText=@"Choose an empty slot from Manage Presets to import your correction.";
+    [a beginSheetModalForWindow:window completionHandler:nil];
+    return NO;
+}
+- (void)importSlot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess requiresEmptySlot:(BOOL)requiresEmptySlot {
     if(i<0 || i>=PRESET_COUNT) return;
     if(useOnSuccess) [self showWindow:nil];
     NSOpenPanel *p=[NSOpenPanel openPanel]; p.canChooseDirectories=NO; p.allowsMultipleSelection=NO;
@@ -476,20 +526,98 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
        [url getResourceValue:&size forKey:NSURLFileSizeKey error:&e];
        NSData *data=size && size.unsignedLongLongValue<=131072?[NSData dataWithContentsOfURL:url options:0 error:&e]:nil;
        NSString *text=data && data.length && !memchr(data.bytes,0,data.length)?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
-       char why[250]="Choose a UTF-8 text file under 128 KB."; Profile q;
-       if(!text || !peq_parse(text.UTF8String,&q,why,sizeof why)) {
-           NSAlert *a=[NSAlert new]; a.messageText=@"Could not import that PEQ file"; a.informativeText=@(why);
+       if(!text) {
+           NSAlert *a=[NSAlert new]; a.messageText=@"Could not import that PEQ file"; a.informativeText=@"Choose a UTF-8 text file under 128 KB.";
            [a beginSheetModalForWindow:self->_window completionHandler:nil]; return;
        }
-       BOOL wasReady=self->_ready[i];
-       self->_profiles[i]=q; self->_ready[i]=YES; self->_prefs[i][@"settings"]=text;
-       self->_prefs[i][@"file"]=url.lastPathComponent?:@"PEQ";
-       if(wasReady) { self->_binding[i]=JACK_UNKNOWN; [self->_prefs[i] removeObjectForKey:@"mode"]; }
-       if(self->_active==i) { [self stopAudio]; self->_manual=-1; }
-       [self save]; [self syncShortcuts];
-       if(useOnSuccess && [self canPlayPreset]) [self selectSlot:i];
-       else [self evaluate];
+       if(requiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:self->_window]) return;
+       [self importText:text source:url.lastPathComponent?:@"PEQ" slot:i useOnSuccess:useOnSuccess inWindow:self->_window];
     }];
+}
+- (void)showPaste:(NSInteger)i requiresEmptySlot:(BOOL)requiresEmptySlot {
+    if(!_pasteWindow) {
+        _pasteWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,480,340)
+           styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+        _pasteWindow.releasedWhenClosed=NO;
+        NSScrollView *scroll=[NSScrollView new]; scroll.hasVerticalScroller=YES;
+        _pasteView=[NSTextView new]; _pasteView.font=[NSFont fontWithName:@"Menlo" size:11]?:[NSFont systemFontOfSize:11];
+        scroll.documentView=_pasteView;
+        NSButton *ok=JPButton(@"Import",self,@selector(pasteImport:));
+        NSButton *cancel=JPButton(@"Cancel",self,@selector(pasteCancel:));
+        NSTextField *hint=Label(@"Paste Equalizer APO / AutoEq parametric EQ text (Preamp: and Filter n: lines).",11,NSFontWeightRegular);
+        hint.textColor=NSColor.secondaryLabelColor; hint.lineBreakMode=NSLineBreakByTruncatingTail;
+        NSStackView *buttons=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[cancel,ok]);
+        NSView *root=_pasteWindow.contentView;
+        for(NSView *v in @[hint,scroll,buttons]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
+        [NSLayoutConstraint activateConstraints:@[
+          [hint.topAnchor constraintEqualToAnchor:root.topAnchor constant:12],[hint.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
+          [hint.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
+          [scroll.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:8],[scroll.leadingAnchor constraintEqualToAnchor:hint.leadingAnchor],
+          [scroll.trailingAnchor constraintEqualToAnchor:hint.trailingAnchor],[scroll.bottomAnchor constraintEqualToAnchor:buttons.topAnchor constant:-10],
+          [buttons.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],[buttons.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-12]]];
+    }
+    if(!_pasteWindow.attachedSheet && (!_pasteWindow.visible || _importSlot!=i || _pasteRequiresEmptySlot!=requiresEmptySlot)) {
+        _pasteView.string=@"";
+        _importSlot=i;
+        _pasteRequiresEmptySlot=requiresEmptySlot;
+        _pasteWindow.title=[NSString stringWithFormat:@"Paste PEQ text into preset %ld",(long)i+1];
+    }
+    [NSApp activateIgnoringOtherApps:YES]; [_pasteWindow makeKeyAndOrderFront:nil]; [_pasteWindow makeFirstResponder:_pasteView];
+}
+- (NSInteger)firstEmptySlot {
+    for(int i=0;i<PRESET_COUNT;i++) if(!_ready[i]) return i;
+    return -1;
+}
+- (void)showOnboarding:(id)sender {
+    (void)sender;
+    if(!_onboardWindow) {
+        _onboardWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,380,196)
+           styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+        _onboardWindow.title=@"Welcome to Headphoner"; _onboardWindow.releasedWhenClosed=NO; [_onboardWindow center];
+        NSTextField *head=Label(@"Find your headphones",15,NSFontWeightSemibold);
+        NSTextField *note=Label(@"Add a correction from autoeq.app to get started. EQ stays off until you apply a preset yourself.",11,NSFontWeightRegular);
+        note.textColor=NSColor.secondaryLabelColor; note.lineBreakMode=NSLineBreakByWordWrapping;
+        [note.widthAnchor constraintEqualToConstant:330].active=YES;
+        NSButton *paste=JPButton(@"Paste Text…",self,@selector(onboardPaste:));
+        NSButton *file=JPButton(@"Import File…",self,@selector(onboardFile:));
+        NSButton *skip=JPButton(@"Skip",self,@selector(onboardSkip:)); skip.controlSize=NSControlSizeSmall;
+        NSStackView *actions=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[skip,paste,file]);
+        NSView *root=_onboardWindow.contentView;
+        for(NSView *v in @[head,note,actions]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
+        [NSLayoutConstraint activateConstraints:@[
+          [head.topAnchor constraintEqualToAnchor:root.topAnchor constant:18],[head.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+          [note.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:8],[note.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+          [actions.topAnchor constraintEqualToAnchor:note.bottomAnchor constant:18],[actions.centerXAnchor constraintEqualToAnchor:root.centerXAnchor]]];
+    }
+    [NSApp activateIgnoringOtherApps:YES]; [_onboardWindow makeKeyAndOrderFront:nil];
+}
+- (void)onboardPaste:(id)sender {
+    (void)sender;
+    NSInteger i=[self firstEmptySlot];
+    [_onboardWindow close]; [self showWindow:nil];
+    if(i>=0) [self showPaste:i requiresEmptySlot:YES];
+}
+- (void)onboardFile:(id)sender {
+    (void)sender;
+    NSInteger i=[self firstEmptySlot];
+    [_onboardWindow close]; [self showWindow:nil];
+    if(i>=0) [self importSlot:i useOnSuccess:NO requiresEmptySlot:YES];
+}
+- (void)onboardSkip:(id)sender {
+    (void)sender;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"OnboardingDoneV1"];
+    [_onboardWindow close]; [self showWindow:nil];
+}
+- (void)pasteCancel:(id)sender { (void)sender; _pasteView.string=@""; [_pasteWindow close]; }
+- (void)pasteImport:(id)sender {
+    (void)sender;
+    NSInteger i=_importSlot;
+    if(i<0 || i>=PRESET_COUNT) return;
+    if(_pasteRequiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:_pasteWindow]) return;
+    if([self importText:_pasteView.string source:@"Pasted PEQ text" slot:i useOnSuccess:NO inWindow:_pasteWindow]) {
+        _pasteView.string=@"";
+        [_pasteWindow close];
+    }
 }
 - (void)teach:(NSButton *)b {
     NSInteger i=b.tag;
@@ -526,7 +654,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(i<0 || i>=PRESET_COUNT) return;
     if(_ready[i]) [self observeRoute];
     switch(peq_slot_action(_ready[i],[self canPlayPreset])) {
-        case SLOT_IMPORT: [self importSlot:i useOnSuccess:YES]; break;
+        case SLOT_IMPORT: [self importSlot:i useOnSuccess:YES requiresEmptySlot:NO]; break;
         case SLOT_SELECT: [self selectSlot:i]; break;
         case SLOT_UNAVAILABLE: [self refresh]; break;
     }
