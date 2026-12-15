@@ -273,7 +273,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
            [_choose[i].centerYAnchor constraintEqualToAnchor:radioCell.centerYAnchor],[radioCell.heightAnchor constraintEqualToConstant:26]]];
         _actions[i]=JPButton(@"Import…",self,@selector(presetActionMenu:)); _actions[i].tag=i;
         NSBox *row=[[NSBox alloc] initWithFrame:NSMakeRect(0,i*rowHeight,doc.bounds.size.width,rowHeight)];
-        row.boxType=NSBoxCustom; row.borderType=NSNoBorder; row.contentViewMargins=NSZeroSize;
+        row.boxType=NSBoxCustom; row.borderWidth=0; row.contentViewMargins=NSZeroSize;
         row.autoresizingMask=NSViewWidthSizable; [doc addSubview:row]; _presetRows[i]=row;
         NSStackView *cols=[self presetColumns:@[radioCell,num,_name[i],_info[i],_actions[i]]];
         cols.translatesAutoresizingMaskIntoConstraints=NO; [row.contentView addSubview:cols];
