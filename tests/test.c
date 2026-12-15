@@ -83,6 +83,18 @@ int main(void) {
     loaded[9]=true; assert(peq_choose(JACK_LOW,allUnknown,loaded,9,false)==9);
     allUnknown[9]=JACK_LOW; assert(peq_choose(JACK_LOW,allUnknown,loaded,-1,false)==9);
     allUnknown[0]=JACK_LOW; assert(peq_choose(JACK_LOW,allUnknown,loaded,-1,false)==-1);
+    // A move only clears the assignments shown to the user and keeps other modes intact.
+    Jack assigned[PRESET_COUNT]={JACK_LOW,JACK_LOW,JACK_HIGH,JACK_HIGH};
+    bool imported[PRESET_COUNT]={true,true,true,true};
+    unsigned lowSlots=peq_assignment_slots(JACK_LOW,assigned);
+    assert(lowSlots==3u && peq_assignment_slots(JACK_UNKNOWN,assigned)==0u);
+    assert(!peq_move_assignment(JACK_LOW,assigned,imported,2,1u,JACK_HIGH));
+    assert(!peq_move_assignment(JACK_LOW,assigned,imported,4,lowSlots,JACK_UNKNOWN));
+    assert(!peq_move_assignment(JACK_LOW,assigned,imported,2,lowSlots,JACK_UNKNOWN));
+    assert(assigned[0]==JACK_LOW && assigned[1]==JACK_LOW && assigned[2]==JACK_HIGH && assigned[3]==JACK_HIGH);
+    assert(peq_move_assignment(JACK_LOW,assigned,imported,2,lowSlots,JACK_HIGH));
+    assert(assigned[0]==JACK_UNKNOWN && assigned[1]==JACK_UNKNOWN && assigned[2]==JACK_LOW && assigned[3]==JACK_HIGH);
+    assert(peq_choose(JACK_LOW,assigned,imported,-1,false)==2);
     JPShortcut shortcut[JP_SHORTCUT_ACTIONS];
     for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) shortcut[i]=jp_default_shortcut(i);
     for(unsigned i=0;i<JP_SHORTCUT_ACTIONS;i++) assert(jp_valid_shortcut(shortcut[i]) && jp_shortcut_conflict(shortcut,i,shortcut[i])==-1);

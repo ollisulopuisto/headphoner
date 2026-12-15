@@ -126,6 +126,20 @@ Jack jack_mode(const char *s) {
     if(!strcmp(s,"High Impedance")) return JACK_HIGH;
     return JACK_OTHER;
 }
+unsigned peq_assignment_slots(Jack mode,const Jack bindings[PRESET_COUNT]) {
+    if(mode!=JACK_LOW && mode!=JACK_HIGH) return 0;
+    unsigned mask=0;
+    for(int i=0;i<PRESET_COUNT;i++) if(bindings[i]==mode) mask|=1u<<i;
+    return mask;
+}
+bool peq_move_assignment(Jack mode,Jack bindings[PRESET_COUNT],const bool ready[PRESET_COUNT],
+                         int slot,unsigned expected,Jack previous) {
+    if((mode!=JACK_LOW && mode!=JACK_HIGH) || slot<0 || slot>=PRESET_COUNT || !ready[slot] ||
+       bindings[slot]!=previous || peq_assignment_slots(mode,bindings)!=expected) return false;
+    for(int i=0;i<PRESET_COUNT;i++) if(expected&(1u<<i)) bindings[i]=JACK_UNKNOWN;
+    bindings[slot]=mode;
+    return true;
+}
 int peq_choose(Jack j,const Jack b[PRESET_COUNT],const bool ready[PRESET_COUNT],int manual,bool bypass) {
     if(bypass || j==JACK_EMPTY || j==JACK_UNKNOWN) return -1;
     if(manual>=0 && manual<PRESET_COUNT && ready[manual]) return manual;
