@@ -955,7 +955,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     [_engine stop]; _active=-1; _wetStarted=0; _preflightSignal=0; _wetOutputAtStart=0;
 }
 - (void)willSleep:(NSNotification *)n {
-    (void)n; _sleeping=YES; memset(_held,0,sizeof _held); [_settle invalidate]; _settle=nil;
+    (void)n; _sleeping=YES; memset(_held,0,_heldData.length); [_settle invalidate]; _settle=nil;
     [self stopAudio]; _manual=-1; _stable=JACK_UNKNOWN; route_invalidate(&_route); [self refresh];
 }
 - (void)didWake:(NSNotification *)n { (void)n; _sleeping=NO; [self observeRoute]; }
