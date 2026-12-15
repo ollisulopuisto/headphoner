@@ -83,6 +83,8 @@ Each slot's **Import…** is now a menu: the existing file picker, or **Paste Te
 
 On first launch with no imported presets, a Welcome window offers **Paste Text…**, **Import File…** (both target the first empty slot; existing presets are never overwritten) or **Skip**. EQ stays off until you apply a preset yourself.
 
+Native import check: in a fresh test profile, open **Paste Text…** from Welcome. Use Manage Presets to import `examples/cut-test.txt` into the same slot while the paste window is open, then submit valid PEQ text in the paste window. The file preset should remain untouched and the paste window should explain that the slot is now in use. Also check that Cancel or switching to a different slot clears the draft, and that a successful paste into an empty slot persists after quit and reopen.
+
 ### Optional signed updater
 
 The normal local build remains offline and has no updater. For the opt-in release build, see [building and signing Headphoner on your Mac](docs/local-update-build.md). No release or feed is configured by default.

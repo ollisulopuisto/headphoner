@@ -90,6 +90,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSInteger _recording;
     id _recordMonitor;
     NSInteger _importSlot;
+    BOOL _pasteRequiresEmptySlot;
     NSWindow *_pasteWindow;
     NSTextView *_pasteView;
     NSWindow *_onboardWindow;
@@ -472,7 +473,6 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     _prefs[i][@"name"]=s; v.stringValue=s;
     [self save]; [self refresh];
 }
-- (void)importFile:(NSButton *)sender { [self importSlot:sender.tag useOnSuccess:NO]; }
 - (void)importMenu:(NSButton *)sender {
     NSInteger i=sender.tag;
     if(i<0 || i>=PRESET_COUNT) return;
@@ -486,8 +486,8 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
 - (void)importAction:(NSMenuItem *)item {
     NSInteger i=item.tag;
     if(i<0 || i>=PRESET_COUNT) return;
-    if([item.menu indexOfItem:item]==0) [self importSlot:i useOnSuccess:NO];
-    else [self showPaste:i];
+    if([item.menu indexOfItem:item]==0) [self importSlot:i useOnSuccess:NO requiresEmptySlot:NO];
+    else [self showPaste:i requiresEmptySlot:NO];
 }
 - (BOOL)importText:(NSString *)text source:(NSString *)source slot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess {
     if(i<0 || i>=PRESET_COUNT) return NO;
@@ -505,7 +505,14 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     else [self evaluate];
     return YES;
 }
-- (void)importSlot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess {
+- (BOOL)requireEmptyImportSlot:(NSInteger)i inWindow:(NSWindow *)window {
+    if(!_ready[i]) return YES;
+    NSAlert *a=[NSAlert new]; a.messageText=@"That preset slot is no longer empty";
+    a.informativeText=@"Choose an empty slot from Manage Presets to import your correction.";
+    [a beginSheetModalForWindow:window completionHandler:nil];
+    return NO;
+}
+- (void)importSlot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess requiresEmptySlot:(BOOL)requiresEmptySlot {
     if(i<0 || i>=PRESET_COUNT) return;
     if(useOnSuccess) [self showWindow:nil];
     NSOpenPanel *p=[NSOpenPanel openPanel]; p.canChooseDirectories=NO; p.allowsMultipleSelection=NO;
@@ -520,10 +527,11 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
            NSAlert *a=[NSAlert new]; a.messageText=@"Could not import that PEQ file"; a.informativeText=@"Choose a UTF-8 text file under 128 KB.";
            [a beginSheetModalForWindow:self->_window completionHandler:nil]; return;
        }
+       if(requiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:self->_window]) return;
        [self importText:text source:url.lastPathComponent?:@"PEQ" slot:i useOnSuccess:useOnSuccess];
     }];
 }
-- (void)showPaste:(NSInteger)i {
+- (void)showPaste:(NSInteger)i requiresEmptySlot:(BOOL)requiresEmptySlot {
     if(!_pasteWindow) {
         _pasteWindow=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,480,340)
            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
@@ -545,8 +553,12 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
           [scroll.trailingAnchor constraintEqualToAnchor:hint.trailingAnchor],[scroll.bottomAnchor constraintEqualToAnchor:buttons.topAnchor constant:-10],
           [buttons.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],[buttons.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-12]]];
     }
-    _importSlot=i;
-    _pasteWindow.title=[NSString stringWithFormat:@"Paste PEQ text into preset %ld",(long)i+1];
+    if(!_pasteWindow.attachedSheet && (!_pasteWindow.visible || _importSlot!=i || _pasteRequiresEmptySlot!=requiresEmptySlot)) {
+        _pasteView.string=@"";
+        _importSlot=i;
+        _pasteRequiresEmptySlot=requiresEmptySlot;
+        _pasteWindow.title=[NSString stringWithFormat:@"Paste PEQ text into preset %ld",(long)i+1];
+    }
     [NSApp activateIgnoringOtherApps:YES]; [_pasteWindow makeKeyAndOrderFront:nil]; [_pasteWindow makeFirstResponder:_pasteView];
 }
 - (NSInteger)firstEmptySlot {
@@ -580,25 +592,29 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     (void)sender;
     NSInteger i=[self firstEmptySlot];
     [_onboardWindow close]; [self showWindow:nil];
-    if(i>=0) [self showPaste:i];
+    if(i>=0) [self showPaste:i requiresEmptySlot:YES];
 }
 - (void)onboardFile:(id)sender {
     (void)sender;
     NSInteger i=[self firstEmptySlot];
     [_onboardWindow close]; [self showWindow:nil];
-    if(i>=0) [self importSlot:i useOnSuccess:NO];
+    if(i>=0) [self importSlot:i useOnSuccess:NO requiresEmptySlot:YES];
 }
 - (void)onboardSkip:(id)sender {
     (void)sender;
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"OnboardingDoneV1"];
     [_onboardWindow close]; [self showWindow:nil];
 }
-- (void)pasteCancel:(id)sender { (void)sender; [_pasteWindow close]; }
+- (void)pasteCancel:(id)sender { (void)sender; _pasteView.string=@""; [_pasteWindow close]; }
 - (void)pasteImport:(id)sender {
     (void)sender;
     NSInteger i=_importSlot;
     if(i<0 || i>=PRESET_COUNT) return;
-    if([self importText:_pasteView.string source:@"Pasted PEQ text" slot:i useOnSuccess:NO]) [_pasteWindow close];
+    if(_pasteRequiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:_pasteWindow]) return;
+    if([self importText:_pasteView.string source:@"Pasted PEQ text" slot:i useOnSuccess:NO]) {
+        _pasteView.string=@"";
+        [_pasteWindow close];
+    }
 }
 - (void)teach:(NSButton *)b {
     NSInteger i=b.tag;
@@ -635,7 +651,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if(i<0 || i>=PRESET_COUNT) return;
     if(_ready[i]) [self observeRoute];
     switch(peq_slot_action(_ready[i],[self canPlayPreset])) {
-        case SLOT_IMPORT: [self importSlot:i useOnSuccess:YES]; break;
+        case SLOT_IMPORT: [self importSlot:i useOnSuccess:YES requiresEmptySlot:NO]; break;
         case SLOT_SELECT: [self selectSlot:i]; break;
         case SLOT_UNAVAILABLE: [self refresh]; break;
     }
