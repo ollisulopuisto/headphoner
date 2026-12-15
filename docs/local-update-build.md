@@ -44,3 +44,7 @@
 Publishing the draft release runs `.github/workflows/appcast.yml`: it downloads the release ZIP, checks its SHA-256, runs Sparkle's `generate_appcast` with `SPARKLE_ED_PRIVATE_KEY` (signing the archive and the feed, with `sparkle:bundleIdentifier`) and deploys `appcast.xml` to GitHub Pages, which serves `HEADPHONER_UPDATE_FEED`. The feed lists only the latest release. Pages must use **GitHub Actions** as its source, and the `github-pages` environment must allow `v*` tags to deploy. To republish an existing release's feed, run the workflow by hand with its tag.
 
 Repository secrets (same names as kuulas, solmu and postilaatikko): `BUILD_CERTIFICATE_BASE64` (base64 of the Developer ID .p12), `P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_PASSWORD` (app-specific password) and `SPARKLE_ED_PRIVATE_KEY` (`bin/generate_keys -x`). Repository variables: `APPLE_TEAM_ID`, `HEADPHONER_SIGN_IDENTITY`, `HEADPHONER_UPDATE_FEED`, `HEADPHONER_UPDATE_PUBLIC_KEY`.
+
+## Versioning
+
+Use the Helsinki release date in `YYYY.M.D` calendar format for `CFBundleShortVersionString` (`2026.12.16`, for example). `CFBundleVersion` remains a monotonically increasing integer; bump it for every distributed build, including another build on the same date. A release tag is `v` followed by the three-part calendar version. A same-day test build needs no new tag or public release; identify it by the build number and commit. Never reuse a build number for a different distributed binary.
