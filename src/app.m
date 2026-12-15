@@ -489,12 +489,15 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     if([item.menu indexOfItem:item]==0) [self importSlot:i useOnSuccess:NO requiresEmptySlot:NO];
     else [self showPaste:i requiresEmptySlot:NO];
 }
-- (BOOL)importText:(NSString *)text source:(NSString *)source slot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess {
+- (BOOL)importText:(NSString *)text source:(NSString *)source slot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess inWindow:(NSWindow *)window {
     if(i<0 || i>=PRESET_COUNT) return NO;
-    Profile q; char why[250];
-    if(!peq_parse(text.UTF8String,&q,why,sizeof why)) {
+    Profile q;
+    char why[250]="Choose UTF-8 parametric EQ text up to 128 KB without embedded NUL bytes.";
+    NSUInteger length=[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    const char *bytes=length>0 && length<=131072?text.UTF8String:NULL;
+    if(!bytes || memchr(bytes,0,length) || !peq_parse(bytes,&q,why,sizeof why)) {
         NSAlert *a=[NSAlert new]; a.messageText=@"Could not import that PEQ text"; a.informativeText=@(why);
-        [a beginSheetModalForWindow:_window completionHandler:nil]; return NO;
+        [a beginSheetModalForWindow:window completionHandler:nil]; return NO;
     }
     BOOL wasReady=_ready[i];
     _profiles[i]=q; _ready[i]=YES; _prefs[i][@"settings"]=text; _prefs[i][@"file"]=source;
@@ -528,7 +531,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
            [a beginSheetModalForWindow:self->_window completionHandler:nil]; return;
        }
        if(requiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:self->_window]) return;
-       [self importText:text source:url.lastPathComponent?:@"PEQ" slot:i useOnSuccess:useOnSuccess];
+       [self importText:text source:url.lastPathComponent?:@"PEQ" slot:i useOnSuccess:useOnSuccess inWindow:self->_window];
     }];
 }
 - (void)showPaste:(NSInteger)i requiresEmptySlot:(BOOL)requiresEmptySlot {
@@ -611,7 +614,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSInteger i=_importSlot;
     if(i<0 || i>=PRESET_COUNT) return;
     if(_pasteRequiresEmptySlot && ![self requireEmptyImportSlot:i inWindow:_pasteWindow]) return;
-    if([self importText:_pasteView.string source:@"Pasted PEQ text" slot:i useOnSuccess:NO]) {
+    if([self importText:_pasteView.string source:@"Pasted PEQ text" slot:i useOnSuccess:NO inWindow:_pasteWindow]) {
         _pasteView.string=@"";
         [_pasteWindow close];
     }
