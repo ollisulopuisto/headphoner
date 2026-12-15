@@ -18,5 +18,8 @@ bool peq_parse(const char *text, Profile *out, char *error, size_t cap);
 bool peq_build(const Profile *profile, double rate, DSP *out, char *error, size_t cap);
 void peq_frame(DSP *d, float *l, float *r);
 Jack jack_mode(const char *s);
+unsigned peq_assignment_slots(Jack mode, const Jack bindings[PRESET_COUNT]);
+bool peq_move_assignment(Jack mode, Jack bindings[PRESET_COUNT], const bool ready[PRESET_COUNT],
+                         int slot, unsigned expected, Jack previous);
 int peq_choose(Jack jack, const Jack bindings[PRESET_COUNT], const bool ready[PRESET_COUNT], int manual, bool bypass);
 #endif
