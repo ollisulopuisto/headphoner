@@ -13,6 +13,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Lint source
+        run: ./scripts/lint.sh
       - name: Portable tests
         run: |
           ./tests/run.sh
