@@ -1,8 +1,10 @@
 #import <AppKit/AppKit.h>
+#import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "engine.h"
 #import "catalog.h"
 #include "route.h"
+#include "login_item.h"
 #import "preset_prefs.h"
 #include "selkea.h"
 #import <Carbon/Carbon.h>
@@ -68,7 +70,7 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSMutableDictionary<NSNumber *,NSTextField *> *_name,*_info;
     NSMutableDictionary<NSNumber *,NSButton *> *_choose,*_actions;
     NSMutableDictionary<NSNumber *,NSBox *> *_presetRows;
-    NSButton *_start,*_assign;
+    NSButton *_start,*_assign,*_openAtLogin;
     NSView *_presetDoc;
     NSArray<NSNumber *> *_displayedSlots;
     NSTextField *_modeSummary[2];
@@ -165,7 +167,56 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
            ![NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]) JPDebug("could not return to menu-bar-only mode");
     });
 }
-- (void)showWindow:(id)sender { (void)sender; [self showUserWindow:_window]; }
+static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
+    switch(status) {
+        case SMAppServiceStatusNotRegistered: return JPLoginOff;
+        case SMAppServiceStatusEnabled: return JPLoginEnabled;
+        case SMAppServiceStatusRequiresApproval: return JPLoginNeedsApproval;
+        case SMAppServiceStatusNotFound: return JPLoginUnavailable;
+    }
+    return JPLoginUnavailable;
+}
+- (void)refreshLoginItem:(NSNotification *)note {
+    (void)note;
+    JPLoginStatus status=LoginStatus(SMAppService.mainApp.status);
+    JPLoginCheckState check=JPLoginCheckbox(status);
+    _openAtLogin.state=check==JPLoginChecked?NSControlStateValueOn:
+        check==JPLoginMixed?NSControlStateValueMixed:NSControlStateValueOff;
+    _openAtLogin.enabled=JPLoginActionForStatus(status)!=JPLoginNoAction;
+    NSString *help=status==JPLoginNeedsApproval?
+        @"Waiting for approval in System Settings > Login Items. Click to turn this request off.":
+        status==JPLoginUnavailable?@"macOS could not find Headphoner's login item.":
+        @"Open Headphoner when you log in to this Mac.";
+    _openAtLogin.toolTip=help;
+    [_openAtLogin setAccessibilityHelp:help];
+}
+- (void)toggleLoginItem:(id)sender {
+    (void)sender;
+    SMAppService *service=SMAppService.mainApp;
+    JPLoginAction action=JPLoginActionForStatus(LoginStatus(service.status));
+    NSError *error=nil;
+    BOOL changed=YES;
+    if(action==JPLoginRegister) changed=[service registerAndReturnError:&error];
+    if(action==JPLoginUnregister) changed=[service unregisterAndReturnError:&error];
+    [self refreshLoginItem:nil];
+    if(action==JPLoginRegister && service.status==SMAppServiceStatusRequiresApproval) {
+        NSAlert *alert=[NSAlert new];
+        alert.messageText=@"Approve Headphoner in Login Items";
+        alert.informativeText=@"Headphoner won't open at login until you allow it in System Settings.";
+        [alert addButtonWithTitle:@"Open System Settings"];
+        [alert addButtonWithTitle:@"Later"];
+        [alert beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+            if(response==NSAlertFirstButtonReturn) [SMAppService openSystemSettingsLoginItems];
+        }];
+    } else if(!changed) {
+        NSAlert *alert=[NSAlert new];
+        alert.messageText=@"Couldn't change Open at Login";
+        alert.informativeText=error.localizedDescription ?: @"macOS did not update the login item.";
+        [alert addButtonWithTitle:@"OK"];
+        [alert beginSheetModalForWindow:_window completionHandler:nil];
+    }
+}
+- (void)showWindow:(id)sender { (void)sender; [self refreshLoginItem:nil]; [self showUserWindow:_window]; }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     (void)n;
     _openUserWindows=[NSMutableSet set];
@@ -370,6 +421,8 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     _window.title=@"Headphoner"; _window.releasedWhenClosed=NO; [_window center];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResigned:) name:NSWindowDidResignKeyNotification object:_window];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshLoginItem:)
+        name:NSWindowDidBecomeKeyNotification object:_window];
     NSView *root=_window.contentView;
     _headline=Label(@"EQ bypassed",SelkeaTextLg,NSFontWeightSemibold);
     _headline.lineBreakMode=NSLineBreakByTruncatingTail;
@@ -384,6 +437,10 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSStackView *actions=Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,controls);
     for(NSView *v in @[_headline,_note,actions]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
     NSTabView *tabs=[NSTabView new]; tabs.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:tabs];
+    _openAtLogin=[NSButton checkboxWithTitle:@"Open at Login" target:self action:@selector(toggleLoginItem:)];
+    _openAtLogin.allowsMixedState=YES;
+    _openAtLogin.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:_openAtLogin];
+    [self refreshLoginItem:nil];
     [NSLayoutConstraint activateConstraints:@[[_headline.topAnchor constraintEqualToAnchor:root.topAnchor constant:SelkeaSpace5],
       [_headline.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace6],
       [actions.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-SelkeaSpace6],[actions.centerYAnchor constraintEqualToAnchor:_headline.centerYAnchor],
@@ -391,7 +448,10 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
       [_note.topAnchor constraintEqualToAnchor:_headline.bottomAnchor constant:SelkeaSpace2],[_note.leadingAnchor constraintEqualToAnchor:_headline.leadingAnchor],
       [_note.trailingAnchor constraintLessThanOrEqualToAnchor:actions.trailingAnchor],
       [tabs.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:SelkeaSpace4],[tabs.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace5],
-      [tabs.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-SelkeaSpace5],[tabs.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-SelkeaSpace5]]];
+      [tabs.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-SelkeaSpace5],
+      [_openAtLogin.topAnchor constraintEqualToAnchor:tabs.bottomAnchor constant:SelkeaSpace3],
+      [_openAtLogin.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace6],
+      [_openAtLogin.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-SelkeaSpace4]]];
     NSView *presets=[NSView new],*keys=[NSView new];
     NSTabViewItem *pi=[[NSTabViewItem alloc] initWithIdentifier:@"presets"]; pi.label=@"Presets"; pi.view=presets; [tabs addTabViewItem:pi];
     NSTabViewItem *ki=[[NSTabViewItem alloc] initWithIdentifier:@"shortcuts"]; ki.label=@"Shortcuts"; ki.view=keys; [tabs addTabViewItem:ki];

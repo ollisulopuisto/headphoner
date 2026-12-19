@@ -47,7 +47,7 @@ if [[ "$mode" == --with-updater ]]; then
 fi
 xcrun --sdk macosx clang -isysroot "$sdk" -mmacosx-version-min=14.2 -std=gnu17 -O2 -Wall -Wextra -Werror \
   -fobjc-arc src/app.m src/catalog.m src/engine.m src/peq.c -framework AppKit -framework Foundation -framework CoreAudio \
-  -framework IOKit -framework Carbon ${extra[@]+"${extra[@]}"} -o "$app/Contents/MacOS/Headphoner"
+  -framework IOKit -framework Carbon -framework ServiceManagement ${extra[@]+"${extra[@]}"} -o "$app/Contents/MacOS/Headphoner"
 if [[ "$mode" == --with-updater ]]; then
   sign() { /usr/bin/codesign --force --timestamp --options runtime --sign "$HEADPHONER_SIGN_IDENTITY" "$1"; }
   base="$target/Versions/B"
