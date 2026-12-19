@@ -26,6 +26,8 @@ The native build script does not install tools, a driver or the app itself, and 
 
 The headphone icon opens the menu. Plain headphones mean bypass; green with an overlapping number means that preset is active. The PEQ menu lists presets directly. Click a named imported preset to choose it, including from bypass. Empty slots are hidden from the dropdown. Open Manage Presets to import settings in the ten fixed numbered slots. The Active radio column applies a preset and only shows a selected radio when EQ is processing. The row actions menu holds Rename, Replace, Remove assignment, and Remove Imported Copy. The checkmark means that preset is processing; a dash means the tap is still checking. Imported presets are unavailable while the built-in headphone jack is inactive.
 
+To start Headphoner when you sign in, open **Manage Presets…** from the menu bar (or **Headphoner → Settings…**) and select **Open at Login**. If macOS asks for approval, allow Headphoner in System Settings → General → Login Items. Clear the checkbox to stop opening it at login.
+
 
 1. Keep the built-in headphone output selected in macOS Sound settings. Plug in directly, keep the first test at a low, comfortable volume, and open Headphoner.
 2. Use **Import…** from an empty slot to choose a local Equalizer APO/AutoEq parametric `.txt` file or paste PEQ text copied straight from autoeq.app. `examples/cut-test.txt` tests an audible cut. The example is **not** a headphone correction. To rename the slot, choose **Rename…** in its actions menu.
