@@ -178,7 +178,7 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
 }
 - (void)refreshLoginItem:(NSNotification *)note {
     (void)note;
-    JPLoginStatus status=LoginStatus(SMAppService.mainApp.status);
+    JPLoginStatus status=LoginStatus(SMAppService.mainAppService.status);
     JPLoginCheckState check=JPLoginCheckbox(status);
     _openAtLogin.state=check==JPLoginChecked?NSControlStateValueOn:
         check==JPLoginMixed?NSControlStateValueMixed:NSControlStateValueOff;
@@ -192,7 +192,7 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
 }
 - (void)toggleLoginItem:(id)sender {
     (void)sender;
-    SMAppService *service=SMAppService.mainApp;
+    SMAppService *service=SMAppService.mainAppService;
     JPLoginAction action=JPLoginActionForStatus(LoginStatus(service.status));
     NSError *error=nil;
     BOOL changed=YES;
