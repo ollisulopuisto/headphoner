@@ -37,6 +37,7 @@ static NSTextField *Label(NSString *str, CGFloat size, NSFontWeight weight) {
 @end
 @implementation JPWindow
 - (void)cancelOperation:(id)sender { (void)sender; [self performClose:nil]; }
+- (NSTimeInterval)animationResizeTime:(NSRect)frame { (void)frame; return SelkeaDurBase; }
 @end
 static NSStackView *Stack(NSUserInterfaceLayoutOrientation axis, CGFloat spacing, NSArray<NSView *> *views) {
     NSStackView *x=[NSStackView stackViewWithViews:views]; x.orientation=axis; x.spacing=spacing;
@@ -47,7 +48,15 @@ static NSButton *JPButton(NSString *s,id target,SEL a) {
     NSButton *b=[NSButton buttonWithTitle:s target:target action:a]; b.bezelStyle=NSBezelStyleRounded; return b;
 }
 
-@interface JackApp : NSObject <NSApplicationDelegate
+// Settings panes, in toolbar order. The identifier is also what is remembered.
+enum { PANE_GENERAL, PANE_PRESETS, PANE_SHORTCUTS, PANE_COUNT };
+static NSString *const PaneIDs[PANE_COUNT]={@"general",@"presets",@"shortcuts"};
+static NSString *const PaneNames[PANE_COUNT]={@"General",@"Presets",@"Shortcuts"};
+static NSString *const PaneIcons[PANE_COUNT]={@"gearshape",@"headphones",@"keyboard"};
+static NSString *const PaneKey=@"SettingsPane";
+static const CGFloat SettingsWidth=680;
+
+@interface JackApp : NSObject <NSApplicationDelegate, NSToolbarDelegate
 #ifdef JP_SPARKLE
 , SPUUpdaterDelegate
 #endif
@@ -71,7 +80,10 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     NSMutableDictionary<NSNumber *,NSButton *> *_choose,*_actions;
     NSMutableDictionary<NSNumber *,NSBox *> *_presetRows;
     NSButton *_start,*_assign,*_openAtLogin;
-    NSView *_presetDoc;
+    NSView *_presetDoc,*_panes[PANE_COUNT];
+    NSInteger _pane;
+    NSTextField *_loginHelp;
+    NSLayoutConstraint *_presetListHeight,*_shortcutListHeight;
     NSArray<NSNumber *> *_displayedSlots;
     NSTextField *_modeSummary[2];
     NSMutableArray<NSMutableDictionary *> *_prefs;
@@ -189,6 +201,10 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
         @"Open Headphoner when you log in to this Mac.";
     _openAtLogin.toolTip=help;
     [_openAtLogin setAccessibilityHelp:help];
+    // The checkbox says the ordinary case itself; only a problem needs a line below it.
+    _loginHelp.stringValue=help;
+    _loginHelp.hidden=status!=JPLoginNeedsApproval && status!=JPLoginUnavailable;
+    [self fitWindow];
 }
 - (void)toggleLoginItem:(id)sender {
     (void)sender;
@@ -217,6 +233,8 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     }
 }
 - (void)showWindow:(id)sender { (void)sender; [self refreshLoginItem:nil]; [self showUserWindow:_window]; }
+- (void)showPresets:(id)sender { [self selectPane:PANE_PRESETS]; [self showWindow:sender]; }
+- (void)showPaneFromMenu:(NSMenuItem *)item { [self selectPane:item.tag]; [self showWindow:item]; }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     (void)n;
     _openUserWindows=[NSMutableSet set];
@@ -323,8 +341,12 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     }
 }
 - (void)buildMainMenu {
-    NSMenu *bar=[NSMenu new],*app=[NSMenu new],*edit=[[NSMenu alloc] initWithTitle:@"Edit"],*win=[[NSMenu alloc] initWithTitle:@"Window"];
+    NSMenu *bar=[NSMenu new],*app=[NSMenu new],*edit=[[NSMenu alloc] initWithTitle:@"Edit"],
+        *view=[[NSMenu alloc] initWithTitle:@"View"],*win=[[NSMenu alloc] initWithTitle:@"Window"];
     [app addItemWithTitle:@"About Headphoner" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+#ifdef JP_SPARKLE
+    [app addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""].target=self;
+#endif
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Settings…" action:@selector(showWindow:) keyEquivalent:@","].target=self;
     [app addItem:NSMenuItem.separatorItem];
@@ -339,9 +361,13 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
     [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    for(int i=0;i<PANE_COUNT;i++) {
+        NSMenuItem *pane=[view addItemWithTitle:PaneNames[i] action:@selector(showPaneFromMenu:) keyEquivalent:[NSString stringWithFormat:@"%d",i+1]];
+        pane.target=self; pane.tag=i;
+    }
     [win addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     [win addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
-    for(NSMenu *m in @[app,edit,win]) [bar addItemWithTitle:m.title action:NULL keyEquivalent:@""].submenu=m;
+    for(NSMenu *m in @[app,edit,view,win]) [bar addItemWithTitle:m.title action:NULL keyEquivalent:@""].submenu=m;
     NSApp.mainMenu=bar; NSApp.windowsMenu=win;
 }
 - (NSStackView *)presetColumns:(NSArray<NSView *> *)views {
@@ -357,6 +383,10 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     for(int i=0;i<_slotCount;i++) if(_ready[i]) [display addObject:@(i)];
     [display addObject:@(empty)];
     if([display isEqualToArray:_displayedSlots]) return;
+    // The window follows the list up to ten rows; a longer list scrolls.
+    _presetListHeight.constant=[NSScrollView frameSizeForContentSize:NSMakeSize(100,MIN(display.count,(NSUInteger)10)*rowHeight)
+        horizontalScrollerClass:nil verticalScrollerClass:nil borderType:NSBezelBorder
+        controlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleOverlay].height;
     _displayedSlots=[display copy];
     doc.subviews=@[];
     [doc setFrameSize:NSMakeSize(doc.frame.size.width,display.count*rowHeight)];
@@ -384,13 +414,21 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
         [NSLayoutConstraint activateConstraints:@[[cols.leadingAnchor constraintEqualToAnchor:row.contentView.leadingAnchor constant:13],
            [cols.centerYAnchor constraintEqualToAnchor:row.contentView.centerYAnchor]]];
     }
+    [self fitWindow];
 }
 - (void)buildPresetPane:(NSView *)pane {
+    _headline=Label(@"EQ bypassed",SelkeaTextLg,NSFontWeightSemibold);
+    _headline.lineBreakMode=NSLineBreakByTruncatingTail;
+    [_headline setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    _note=Label(@"",SelkeaTextXs,NSFontWeightRegular); _note.textColor=NSColor.secondaryLabelColor;
+    _note.lineBreakMode=NSLineBreakByTruncatingTail;
+    [_note setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    _start=JPButton(@"Enable EQ",self,@selector(toggle:));
     NSStackView *header=[self presetColumns:@[Label(@"Active",SelkeaTextXs,NSFontWeightSemibold),[NSView new],
        Label(@"Preset",SelkeaTextXs,NSFontWeightSemibold),Label(@"Auto-switch",SelkeaTextXs,NSFontWeightSemibold),[NSView new]]];
     NSScrollView *scroll=[NSScrollView new]; scroll.hasVerticalScroller=YES; scroll.autohidesScrollers=YES;
     scroll.borderType=NSBezelBorder;
-    _presetDoc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,660,36)];
+    _presetDoc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,SettingsWidth-2*SelkeaSpace6,36)];
     _presetDoc.autoresizingMask=NSViewWidthSizable; scroll.documentView=_presetDoc;
     NSTextField *assignHeader=Label(@"Auto-switch by jack mode",SelkeaTextMd,NSFontWeightSemibold);
     _assign=JPButton(@"Assign…",self,@selector(assignCurrentMode:));
@@ -403,76 +441,146 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     NSStackView *modes=Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace5,@[_modeSummary[0],_modeSummary[1]]);
     NSTextField *hint=Label(@"Headphoner reads the jack mode, not the headphone model.",SelkeaTextXs,NSFontWeightRegular);
     hint.textColor=NSColor.secondaryLabelColor;
-    for(NSView *v in @[header,scroll,assignHeader,_assign,modes,hint]) {
+    for(NSView *v in @[_headline,_note,_start,header,scroll,assignHeader,_assign,modes,hint]) {
         v.translatesAutoresizingMaskIntoConstraints=NO; [pane addSubview:v];
     }
+    _presetListHeight=[scroll.heightAnchor constraintEqualToConstant:36];
     [NSLayoutConstraint activateConstraints:@[
-      [header.topAnchor constraintEqualToAnchor:pane.topAnchor constant:12],[header.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:25],
-      [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:6],[scroll.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:12],
-      [scroll.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor constant:-12],
-      [assignHeader.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:14],[assignHeader.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+      [_headline.topAnchor constraintEqualToAnchor:pane.topAnchor constant:SelkeaSpace5],[_headline.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+      [_headline.trailingAnchor constraintLessThanOrEqualToAnchor:_start.leadingAnchor constant:-SelkeaSpace4],
+      [_start.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],[_start.centerYAnchor constraintEqualToAnchor:_headline.centerYAnchor],
+      [_note.topAnchor constraintEqualToAnchor:_headline.bottomAnchor constant:SelkeaSpace2],[_note.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+      [_note.trailingAnchor constraintLessThanOrEqualToAnchor:scroll.trailingAnchor],
+      [header.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:SelkeaSpace5],[header.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor constant:13],
+      [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:SelkeaSpace3],[scroll.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:SelkeaSpace6],
+      [scroll.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor constant:-SelkeaSpace6],_presetListHeight,
+      [assignHeader.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:SelkeaSpace5],[assignHeader.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
       [_assign.centerYAnchor constraintEqualToAnchor:assignHeader.centerYAnchor],[_assign.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
-      [modes.topAnchor constraintEqualToAnchor:assignHeader.bottomAnchor constant:8],[modes.leadingAnchor constraintEqualToAnchor:assignHeader.leadingAnchor],
-      [hint.topAnchor constraintEqualToAnchor:modes.bottomAnchor constant:6],[hint.leadingAnchor constraintEqualToAnchor:assignHeader.leadingAnchor],
-      [hint.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor constant:-12]]];
+      [modes.topAnchor constraintEqualToAnchor:assignHeader.bottomAnchor constant:SelkeaSpace4],[modes.leadingAnchor constraintEqualToAnchor:assignHeader.leadingAnchor],
+      [hint.topAnchor constraintEqualToAnchor:modes.bottomAnchor constant:SelkeaSpace3],[hint.leadingAnchor constraintEqualToAnchor:assignHeader.leadingAnchor],
+      [hint.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor constant:-SelkeaSpace6]]];
+}
+// One row of the Selkeä form grid: a right-aligned label column, then the control with its help below.
+- (NSView *)formRow:(NSString *)title control:(NSControl *)control help:(NSTextField *)help {
+    NSView *row=[NSView new];
+    NSTextField *label=Label(title,SelkeaTextSm,NSFontWeightMedium); label.alignment=NSTextAlignmentRight;
+    NSStackView *field=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace2,@[control,help]);
+    for(NSView *v in @[label,field]) { v.translatesAutoresizingMaskIntoConstraints=NO; [row addSubview:v]; }
+    [NSLayoutConstraint activateConstraints:@[
+      [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],[label.widthAnchor constraintEqualToConstant:SelkeaFormLabelW],
+      [label.firstBaselineAnchor constraintEqualToAnchor:control.firstBaselineAnchor],
+      [field.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:SelkeaSpace5],[field.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+      [field.topAnchor constraintEqualToAnchor:row.topAnchor],[field.bottomAnchor constraintEqualToAnchor:row.bottomAnchor]]];
+    return row;
+}
+static NSTextField *HelpLabel(NSString *text) {
+    NSTextField *x=[NSTextField wrappingLabelWithString:text]; x.selectable=NO;
+    x.font=[NSFont systemFontOfSize:SelkeaTextXs]; x.textColor=NSColor.secondaryLabelColor;
+    x.preferredMaxLayoutWidth=SettingsWidth-2*SelkeaSpace6-SelkeaFormLabelW-SelkeaSpace5;
+    return x;
+}
+- (void)buildGeneralPane:(NSView *)pane {
+    _openAtLogin=[NSButton checkboxWithTitle:@"Open at Login" target:self action:@selector(toggleLoginItem:)];
+    _openAtLogin.allowsMixedState=YES;
+    _loginHelp=HelpLabel(@"");
+    NSMutableArray<NSView *> *rows=[NSMutableArray arrayWithObject:[self formRow:@"Startup" control:_openAtLogin help:_loginHelp]];
+#ifdef JP_SPARKLE
+    NSBox *rule=[NSBox new]; rule.boxType=NSBoxSeparator; [rows addObject:rule];
+    [rows addObject:[self formRow:@"Updates" control:JPButton(@"Check for Updates…",self,@selector(checkForUpdates:))
+        help:HelpLabel(@"Headphoner goes online for updates only when you ask.")]];
+#endif
+    NSStackView *form=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace6,rows);
+    form.translatesAutoresizingMaskIntoConstraints=NO; [pane addSubview:form];
+    NSMutableArray<NSLayoutConstraint *> *all=[NSMutableArray arrayWithArray:@[
+      [form.topAnchor constraintEqualToAnchor:pane.topAnchor constant:SelkeaSpace6],[form.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor constant:-SelkeaSpace6],
+      [form.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:SelkeaSpace6],[form.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor constant:-SelkeaSpace6]]];
+    for(NSView *row in rows) [all addObject:[row.widthAnchor constraintEqualToAnchor:form.widthAnchor]];
+    [NSLayoutConstraint activateConstraints:all];
+}
+- (void)buildShortcutPane:(NSView *)pane {
+    _shortcutScroll=[NSScrollView new]; _shortcutScroll.hasVerticalScroller=YES; _shortcutScroll.autohidesScrollers=YES;
+    _shortcutScroll.drawsBackground=NO;
+    _shortcutScroll.translatesAutoresizingMaskIntoConstraints=NO; [pane addSubview:_shortcutScroll];
+    _shortcutListHeight=[_shortcutScroll.heightAnchor constraintEqualToConstant:36];
+    [NSLayoutConstraint activateConstraints:@[[_shortcutScroll.topAnchor constraintEqualToAnchor:pane.topAnchor],
+        [_shortcutScroll.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor],
+        [_shortcutScroll.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor],
+        [_shortcutScroll.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor],_shortcutListHeight]];
 }
 - (void)buildWindow {
-    _window=[[JPWindow alloc] initWithContentRect:NSMakeRect(0,0,720,510)
+    NSWindow.allowsAutomaticWindowTabbing=NO;
+    _window=[[JPWindow alloc] initWithContentRect:NSMakeRect(0,0,SettingsWidth,400)
        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-    _window.title=@"Headphoner"; _window.releasedWhenClosed=NO; [_window center];
+    _window.releasedWhenClosed=NO;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowResigned:) name:NSWindowDidResignKeyNotification object:_window];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshLoginItem:)
         name:NSWindowDidBecomeKeyNotification object:_window];
+    NSToolbar *bar=[[NSToolbar alloc] initWithIdentifier:@"settings"];
+    bar.delegate=self; bar.allowsUserCustomization=NO; bar.displayMode=NSToolbarDisplayModeIconAndLabel;
+    _window.toolbarStyle=NSWindowToolbarStylePreference; _window.toolbar=bar;
     NSView *root=_window.contentView;
-    _headline=Label(@"EQ bypassed",SelkeaTextLg,NSFontWeightSemibold);
-    _headline.lineBreakMode=NSLineBreakByTruncatingTail;
-    _note=Label(@"",SelkeaTextXs,NSFontWeightRegular); _note.textColor=NSColor.secondaryLabelColor;
-    _note.lineBreakMode=NSLineBreakByTruncatingTail;
-    _start=JPButton(@"Enable EQ",self,@selector(toggle:));
-    NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithObject:_start];
-#ifdef JP_SPARKLE
-    NSButton *check=JPButton(@"Check for Updates…",self,@selector(checkForUpdates:));
-    check.controlSize=NSControlSizeSmall; [controls addObject:check];
-#endif
-    NSStackView *actions=Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,controls);
-    for(NSView *v in @[_headline,_note,actions]) { v.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:v]; }
-    NSTabView *tabs=[NSTabView new]; tabs.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:tabs];
-    _openAtLogin=[NSButton checkboxWithTitle:@"Open at Login" target:self action:@selector(toggleLoginItem:)];
-    _openAtLogin.allowsMixedState=YES;
-    _openAtLogin.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:_openAtLogin];
+    for(int i=0;i<PANE_COUNT;i++) {
+        NSView *pane=_panes[i]=[NSView new];
+        pane.translatesAutoresizingMaskIntoConstraints=NO; [root addSubview:pane];
+        // No bottom constraint: the pane keeps its own height while the window animates to it.
+        [NSLayoutConstraint activateConstraints:@[[pane.topAnchor constraintEqualToAnchor:root.topAnchor],
+            [pane.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],[pane.widthAnchor constraintEqualToConstant:SettingsWidth]]];
+    }
+    [self buildGeneralPane:_panes[PANE_GENERAL]];
+    [self buildPresetPane:_panes[PANE_PRESETS]];
+    [self buildShortcutPane:_panes[PANE_SHORTCUTS]];
+    NSString *last=[NSUserDefaults.standardUserDefaults stringForKey:PaneKey];
+    NSInteger pane=PANE_PRESETS;
+    for(int i=0;i<PANE_COUNT;i++) if([PaneIDs[i] isEqualToString:last]) pane=i;
+    [self selectPane:pane];
     [self refreshLoginItem:nil];
-    [NSLayoutConstraint activateConstraints:@[[_headline.topAnchor constraintEqualToAnchor:root.topAnchor constant:SelkeaSpace5],
-      [_headline.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace6],
-      [actions.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-SelkeaSpace6],[actions.centerYAnchor constraintEqualToAnchor:_headline.centerYAnchor],
-      [_headline.trailingAnchor constraintLessThanOrEqualToAnchor:actions.leadingAnchor constant:-SelkeaSpace4],
-      [_note.topAnchor constraintEqualToAnchor:_headline.bottomAnchor constant:SelkeaSpace2],[_note.leadingAnchor constraintEqualToAnchor:_headline.leadingAnchor],
-      [_note.trailingAnchor constraintLessThanOrEqualToAnchor:actions.trailingAnchor],
-      [tabs.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:SelkeaSpace4],[tabs.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace5],
-      [tabs.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-SelkeaSpace5],
-      [_openAtLogin.topAnchor constraintEqualToAnchor:tabs.bottomAnchor constant:SelkeaSpace3],
-      [_openAtLogin.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:SelkeaSpace6],
-      [_openAtLogin.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-SelkeaSpace4]]];
-    NSView *presets=[NSView new],*keys=[NSView new];
-    NSTabViewItem *pi=[[NSTabViewItem alloc] initWithIdentifier:@"presets"]; pi.label=@"Presets"; pi.view=presets; [tabs addTabViewItem:pi];
-    NSTabViewItem *ki=[[NSTabViewItem alloc] initWithIdentifier:@"shortcuts"]; ki.label=@"Shortcuts"; ki.view=keys; [tabs addTabViewItem:ki];
-    [self buildPresetPane:presets];
-    _shortcutScroll=[NSScrollView new]; _shortcutScroll.hasVerticalScroller=YES; _shortcutScroll.autohidesScrollers=YES;
-    _shortcutScroll.translatesAutoresizingMaskIntoConstraints=NO; [keys addSubview:_shortcutScroll];
-    [NSLayoutConstraint activateConstraints:@[[_shortcutScroll.topAnchor constraintEqualToAnchor:keys.topAnchor],
-        [_shortcutScroll.leadingAnchor constraintEqualToAnchor:keys.leadingAnchor],
-        [_shortcutScroll.trailingAnchor constraintEqualToAnchor:keys.trailingAnchor],
-        [_shortcutScroll.bottomAnchor constraintEqualToAnchor:keys.bottomAnchor]]];
+    [_window center];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)bar {
+    (void)bar; return [NSArray arrayWithObjects:PaneIDs count:PANE_COUNT];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)bar { return [self toolbarAllowedItemIdentifiers:bar]; }
+- (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)bar { return [self toolbarAllowedItemIdentifiers:bar]; }
+- (NSToolbarItem *)toolbar:(NSToolbar *)bar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)inserted {
+    (void)bar; (void)inserted;
+    for(int i=0;i<PANE_COUNT;i++) if([PaneIDs[i] isEqualToString:identifier]) {
+        NSToolbarItem *item=[[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+        item.label=PaneNames[i]; item.tag=i; item.target=self; item.action=@selector(chooseToolbarPane:);
+        item.toolTip=[NSString stringWithFormat:@"%@ (⌘%d)",PaneNames[i],i+1];
+        item.image=[NSImage imageWithSystemSymbolName:PaneIcons[i] accessibilityDescription:PaneNames[i]];
+        return item;
+    }
+    return nil;
+}
+- (void)chooseToolbarPane:(NSToolbarItem *)item { [self selectPane:item.tag]; }
+- (void)selectPane:(NSInteger)pane {
+    if(pane<0 || pane>=PANE_COUNT || _window.attachedSheet) return;
+    if(_recordMonitor) [self finishRecording];
+    _pane=pane;
+    for(int i=0;i<PANE_COUNT;i++) _panes[i].hidden=i!=pane;
+    _window.title=PaneNames[pane]; _window.toolbar.selectedItemIdentifier=PaneIDs[pane];
+    [NSUserDefaults.standardUserDefaults setObject:PaneIDs[pane] forKey:PaneKey];
+    [self fitWindow];
+}
+// Give the window the height of the pane it shows, keeping its top edge in place.
+- (void)fitWindow {
+    NSView *pane=_panes[_pane]; if(!pane) return;
+    CGFloat change=ceil(pane.fittingSize.height)-_window.contentView.frame.size.height;
+    if(fabs(change)<.5) return;
+    NSRect frame=_window.frame; frame.size.height+=change; frame.origin.y-=change;
+    BOOL animate=_window.visible && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    [_window setFrame:frame display:YES animate:animate];
 }
 - (void)rebuildShortcutRows {
     NSMutableArray<NSNumber *> *actions=[NSMutableArray array];
     for(unsigned i=0;i<_shortcutCount;i++) if(i<JP_LEGACY_SHORTCUT_ACTIONS || _ready[i-1] || _shortcuts[i].set) [actions addObject:@(i)];
     if([actions isEqualToArray:_displayedShortcutActions]) return;
     _displayedShortcutActions=[actions copy];
-    NSView *doc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,640,36*(actions.count+1))];
-    doc.autoresizingMask=NSViewWidthSizable; _shortcutScroll.documentView=doc;
+    NSView *doc=[[JPListDocument alloc] initWithFrame:NSMakeRect(0,0,SettingsWidth,36)];
+    doc.autoresizingMask=NSViewWidthSizable;
     _keyView=[NSMutableDictionary dictionary]; _keyEdit=[NSMutableDictionary dictionary]; _keyClear=[NSMutableDictionary dictionary];
     if(!_shortcutNote) {
-        _shortcutNote=Label(@"Choose Edit or Clear to change a binding.",SelkeaTextXs,NSFontWeightRegular);
+        _shortcutNote=Label(@"Choose Edit or Clear to change a binding.",SelkeaTextSm,NSFontWeightRegular);
         _shortcutNote.textColor=NSColor.secondaryLabelColor;
     }
     [_shortcutNote removeFromSuperview];
@@ -480,17 +588,22 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     for(NSNumber *action in actions) {
         unsigned i=action.unsignedIntValue;
         NSTextField *label=Label(i?[NSString stringWithFormat:@"Preset %u",i]:@"Toggle EQ",SelkeaTextSm,NSFontWeightMedium);
-        [label.widthAnchor constraintEqualToConstant:96].active=YES;
+        label.alignment=NSTextAlignmentRight; [label.widthAnchor constraintEqualToConstant:SelkeaFormLabelW].active=YES;
         _keyView[@(i)]=Label(@"",SelkeaTextSm,NSFontWeightRegular); _keyView[@(i)].font=[NSFont monospacedDigitSystemFontOfSize:SelkeaTextSm weight:NSFontWeightRegular]; [_keyView[@(i)].widthAnchor constraintEqualToConstant:180].active=YES;
         _keyEdit[@(i)]=JPButton(@"Edit",self,@selector(editShortcut:)); _keyEdit[@(i)].tag=i;
         [_keyEdit[@(i)].widthAnchor constraintEqualToConstant:72].active=YES;
         _keyClear[@(i)]=JPButton(@"Clear",self,@selector(clearShortcut:)); _keyClear[@(i)].tag=i;
-        [bindings addObject:Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,@[label,_keyView[@(i)],_keyEdit[@(i)],_keyClear[@(i)]])];
+        NSStackView *row=Stack(NSUserInterfaceLayoutOrientationHorizontal,SelkeaSpace4,@[label,_keyView[@(i)],_keyEdit[@(i)],_keyClear[@(i)]]);
+        [row setCustomSpacing:SelkeaSpace5 afterView:label]; [bindings addObject:row];
     }
-    NSStackView *ks=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace3,bindings);
+    NSStackView *ks=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaRowGap,bindings);
     ks.translatesAutoresizingMaskIntoConstraints=NO; [doc addSubview:ks];
-    [NSLayoutConstraint activateConstraints:@[[ks.topAnchor constraintEqualToAnchor:doc.topAnchor constant:SelkeaSpace5],
-      [ks.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:SelkeaSpace5]]];
+    [NSLayoutConstraint activateConstraints:@[[ks.topAnchor constraintEqualToAnchor:doc.topAnchor constant:SelkeaSpace6],
+      [ks.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:SelkeaSpace6]]];
+    CGFloat height=ceil(ks.fittingSize.height)+2*SelkeaSpace6;
+    [doc setFrameSize:NSMakeSize(SettingsWidth,height)]; _shortcutScroll.documentView=doc;
+    _shortcutListHeight.constant=MIN(height,(CGFloat)520); // More presets than fit scroll.
+    [self fitWindow];
 }
 #ifdef JP_SPARKLE
 - (void)checkForUpdates:(id)sender {
@@ -687,7 +800,7 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     if(ready) {
         if([_prefs[i][@"catalog_source"] isKindOfClass:NSString.class])
             [self addPresetAction:m title:@"Preset Source…" action:@selector(showPresetSource:) slot:i];
-        if(_binding[i]!=JACK_UNKNOWN) [self addPresetAction:m title:@"Remove assignment" action:@selector(removeAssignment:) slot:i];
+        if(_binding[i]!=JACK_UNKNOWN) [self addPresetAction:m title:@"Remove Assignment" action:@selector(removeAssignment:) slot:i];
         [m addItem:NSMenuItem.separatorItem];
         [self addPresetAction:m title:@"Remove Imported Copy…" action:@selector(removePreset:) slot:i];
     }
@@ -729,7 +842,7 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
 }
 - (void)importSlot:(NSInteger)i useOnSuccess:(BOOL)useOnSuccess requiresEmptySlot:(BOOL)requiresEmptySlot {
     if(i<0 || i>=_slotCount) return;
-    if(useOnSuccess) [self showWindow:nil];
+    if(useOnSuccess) [self showPresets:nil];
     NSOpenPanel *p=[NSOpenPanel openPanel]; p.canChooseDirectories=NO; p.allowsMultipleSelection=NO;
     p.prompt=@"Import"; p.message=@"Choose a local Equalizer APO / AutoEq parametric EQ text file.";
     [p beginSheetModalForWindow:_window completionHandler:^(NSModalResponse r){
@@ -752,11 +865,11 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
         _pasteWindow.releasedWhenClosed=NO;
         NSScrollView *scroll=[NSScrollView new]; scroll.hasVerticalScroller=YES;
-        _pasteView=[NSTextView new]; _pasteView.font=[NSFont fontWithName:@"Menlo" size:11]?:[NSFont systemFontOfSize:11];
+        _pasteView=[NSTextView new]; _pasteView.font=[NSFont fontWithName:@"Menlo" size:SelkeaTextXs]?:[NSFont systemFontOfSize:SelkeaTextXs];
         scroll.documentView=_pasteView;
         NSButton *ok=JPButton(@"Import",self,@selector(pasteImport:));
         NSButton *cancel=JPButton(@"Cancel",self,@selector(pasteCancel:));
-        NSTextField *hint=Label(@"Paste Equalizer APO / AutoEq parametric EQ text (Preamp: and Filter n: lines).",11,NSFontWeightRegular);
+        NSTextField *hint=Label(@"Paste Equalizer APO / AutoEq parametric EQ text (Preamp: and Filter n: lines).",SelkeaTextXs,NSFontWeightRegular);
         hint.textColor=NSColor.secondaryLabelColor; hint.lineBreakMode=NSLineBreakByTruncatingTail;
         NSStackView *buttons=Stack(NSUserInterfaceLayoutOrientationHorizontal,8,@[cancel,ok]);
         NSView *root=_pasteWindow.contentView;
@@ -833,7 +946,7 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
 - (void)presetImportCatalog:(NSMenuItem *)item { [self openCatalogForSlot:item.tag]; }
 - (void)onboardCatalog:(id)sender {
     (void)sender; NSInteger i=[self firstEmptySlot];
-    [_onboardWindow close]; [self showWindow:nil];
+    [_onboardWindow close]; [self showPresets:nil];
     if(i>=0) [self openCatalogForSlot:i];
 }
 - (void)showOnboarding:(id)sender {
@@ -864,19 +977,19 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
 - (void)onboardPaste:(id)sender {
     (void)sender;
     NSInteger i=[self firstEmptySlot];
-    [_onboardWindow close]; [self showWindow:nil];
+    [_onboardWindow close]; [self showPresets:nil];
     if(i>=0) [self showPaste:i requiresEmptySlot:YES];
 }
 - (void)onboardFile:(id)sender {
     (void)sender;
     NSInteger i=[self firstEmptySlot];
-    [_onboardWindow close]; [self showWindow:nil];
+    [_onboardWindow close]; [self showPresets:nil];
     if(i>=0) [self importSlot:i useOnSuccess:NO requiresEmptySlot:YES];
 }
 - (void)onboardSkip:(id)sender {
     (void)sender;
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"OnboardingDoneV1"];
-    [_onboardWindow close]; [self showWindow:nil];
+    [_onboardWindow close]; [self showPresets:nil];
 }
 - (void)pasteCancel:(id)sender { (void)sender; _pasteView.string=@""; [_pasteWindow close]; }
 - (void)pasteImport:(id)sender {
@@ -935,7 +1048,7 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     if(previous!=JACK_UNKNOWN && previous!=mode) [lines addObject:[NSString stringWithFormat:@"This also clears %@ from the selected preset.",LabelFor(previous)]];
     [lines addObject:[NSString stringWithFormat:@"Assign %@ to %ld · %@ instead?",LabelFor(mode),(long)i+1,_prefs[i][@"name"]]];
     ask.informativeText=[lines componentsJoinedByString:@"\n\n"];
-    [ask addButtonWithTitle:@"Move assignment"]; [ask addButtonWithTitle:@"Cancel"];
+    [ask addButtonWithTitle:@"Move Assignment"]; [ask addButtonWithTitle:@"Cancel"];
     [ask beginSheetModalForWindow:_window completionHandler:^(NSModalResponse r){
         if(r==NSAlertFirstButtonReturn) [self commitAssignment:i mode:mode settings:settings expected:expected previous:previous];
     }];
@@ -1173,7 +1286,8 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
         if(_active==i) item.state=_engine.wet?NSControlStateValueOn:NSControlStateValueMixed;
     }
     if(_menu.numberOfItems) [_menu addItem:NSMenuItem.separatorItem];
-    [_menu addItemWithTitle:@"Manage Presets…" action:@selector(showWindow:) keyEquivalent:@","].target=self;
+    [_menu addItemWithTitle:@"Manage Presets…" action:@selector(showPresets:) keyEquivalent:@""].target=self;
+    [_menu addItemWithTitle:@"Settings…" action:@selector(showWindow:) keyEquivalent:@","].target=self;
     [_menu addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;
 }
 @end

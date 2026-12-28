@@ -19,4 +19,9 @@ static const CGFloat SelkeaSpace3=6;
 static const CGFloat SelkeaSpace4=8;
 static const CGFloat SelkeaSpace5=12;
 static const CGFloat SelkeaSpace6=16;
+
+// Form grid (form-label-w, row-gap) and motion (dur-base, seconds).
+static const CGFloat SelkeaFormLabelW=200;
+static const CGFloat SelkeaRowGap=10;
+static const double SelkeaDurBase=.14;
 #endif

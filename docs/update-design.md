@@ -4,7 +4,7 @@
 
 ## Recommendation
 
-Use Sparkle 2 for a manual **Check for Updates…** command in Manage Presets, separate from the headphone picker. No network check at launch or in the background; no automatic download or install. A user-triggered check shows an available stable version and release notes; the user decides whether to install and relaunch. The app otherwise remains local and works offline.
+Use Sparkle 2 for a manual **Check for Updates…** command in the app menu and the General pane of Settings, separate from the headphone picker. No network check at launch or in the background; no automatic download or install. A user-triggered check shows an available stable version and release notes; the user decides whether to install and relaunch. The app otherwise remains local and works offline.
 
 If release signing is not ready, start with a clearly labeled **Open Releases Page** link after there is a real release. That path leaves downloading and installation to the user, and does not download or run a binary inside the app. Do not write a home-grown ZIP installer, auto-launch a downloaded file, or use an ad-hoc signed app as the trust anchor.
 
