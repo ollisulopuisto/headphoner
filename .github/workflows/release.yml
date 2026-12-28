@@ -2,11 +2,18 @@ name: Signed release
 
 # Push a tag vX.Y.Z (matching CFBundleShortVersionString) to build, sign,
 # notarize and attach the app to a *draft* GitHub release.
-# Run manually to do the same without creating a release (artifact only).
+# Run manually to do the same without creating a release (artifact only), or
+# tick draft_release on main to get the draft without pushing a tag: GitHub
+# then makes the tag when the draft is published, and that tag builds nothing.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      draft_release:
+        description: 'Create a draft release for the version in Info.plist (main only)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,7 +27,41 @@ env:
   SPARKLE_SHA256: 34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      draft_tag: ${{ steps.plan.outputs.draft_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decide what to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft_release }}
+        run: |
+          version=$(python3 -I -c 'import plistlib; print(plistlib.load(open("Info.plist", "rb"))["CFBundleShortVersionString"])')
+          tag="v$version"; build=true; draft_tag=
+          # Drafts have no tag yet, so look through the list, not by tag. A failed lookup stops here.
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -r --arg tag "$tag" '[.[] | select(.tag_name == $tag) | if .draft then "draft" else "published" end] | first // "none"')
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            draft_tag="$GITHUB_REF_NAME"
+            if [[ "$GITHUB_REF_NAME" == "$tag" && "$state" == published ]]; then
+              build=false; echo "::notice::$tag is already published; nothing to build."
+            fi
+          elif [[ "$DRAFT" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Draft releases are made from main.'; exit 1; }
+            [[ "$state" == none ]] || { echo "::error::$tag already has a release ($state)."; exit 1; }
+            if [[ -n $(git ls-remote --tags origin "refs/tags/$tag") ]]; then echo "::error::Tag $tag exists; bump the version."; exit 1; fi
+            draft_tag="$tag"
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "draft_tag=$draft_tag" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: macos-15
     env:
       HEADPHONER_SIGN_IDENTITY: ${{ vars.HEADPHONER_SIGN_IDENTITY }}
@@ -145,14 +186,17 @@ jobs:
             ${{ steps.dmg.outputs.dmg }}.sha256
 
       - name: Create draft release
-        if: github.ref_type == 'tag'
+        if: needs.plan.outputs.draft_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP: ${{ steps.package.outputs.zip }}
           DMG: ${{ steps.dmg.outputs.dmg }}
+          TAG: ${{ needs.plan.outputs.draft_tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "Headphoner ${GITHUB_REF_NAME#v}" \
+          # With a pushed tag, insist on it. Otherwise publishing tags the commit built here.
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then at=(--verify-tag); else at=(--target "$GITHUB_SHA"); fi
+          gh release create "$TAG" --draft "${at[@]}" \
+            --title "Headphoner ${TAG#v}" \
             --notes "Signed, notarized build. Sparkle: $(cat "$ZIP.sparkle-signature.txt")" \
             "$DMG" "$DMG.sha256" "$ZIP" "$ZIP.sparkle-signature.txt" "$ZIP.sha256"
 

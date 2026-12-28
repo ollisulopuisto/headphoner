@@ -45,6 +45,8 @@ Publishing the draft release runs `.github/workflows/appcast.yml`: it downloads 
 
 Repository secrets (same names as kuulas, solmu and postilaatikko): `BUILD_CERTIFICATE_BASE64` (base64 of the Developer ID .p12), `P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_PASSWORD` (app-specific password) and `SPARKLE_ED_PRIVATE_KEY` (`bin/generate_keys -x`). Repository variables: `APPLE_TEAM_ID`, `HEADPHONER_SIGN_IDENTITY`, `HEADPHONER_UPDATE_FEED`, `HEADPHONER_UPDATE_PUBLIC_KEY`.
 
+To release without pushing a tag, run `release.yml` by hand on `main` with **draft_release** ticked. It makes the same draft for the version in `Info.plist`; publishing the draft creates the tag, and the run that tag starts stops at once because the release exists.
+
 ## Versioning
 
 Use the Helsinki release date in `YYYY.M.D` calendar format for `CFBundleShortVersionString` (`2026.12.16`, for example). `CFBundleVersion` remains a monotonically increasing integer; bump it for every distributed build, including another build on the same date. A release tag is `v` followed by the three-part calendar version. A same-day test build needs no new tag or public release; identify it by the build number and commit. Never reuse a build number for a different distributed binary.
