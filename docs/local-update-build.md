@@ -33,7 +33,7 @@
 
 ## Native acceptance checklist
 
-- Launch and let it idle: no requests without a click. Click Check for Updates in Manage Presets and confirm only the deliberate check contacts the feed. There is no install until accepted. Try cancel, no update, offline, a valid update and an unsigned/mismatched fixture. Invalid fixtures must never install. Test on a real Mac; a cross-link is not a notarization, Gatekeeper, network or install test.
+- Launch and let it idle: no requests without a click. Click Check for Updates in the app menu, and again in Settings > General, and confirm only the deliberate check contacts the feed. There is no install until accepted. Try cancel, no update, offline, a valid update and an unsigned/mismatched fixture. Invalid fixtures must never install. Test on a real Mac; a cross-link is not a notarization, Gatekeeper, network or install test.
 - Check and cancel while EQ is playing: those should leave normal audio flow alone. On an approved install/relaunch, verify the tap releases and direct audio survives. Existing local presets and shortcuts should remain because the bundle identifier is unchanged; macOS may ask for System Audio Recording again. Start in bypass after relaunch.
 - Existing local 0.3.1 has no updater. The first signed updater-enabled app needs a manual install; quit the former Jack PEQ app first. This build uses Headphoner for display and executable names but retains the established bundle identifier.
 
