@@ -48,8 +48,3 @@ jobs:
           name: settings-panes
           path: ${{ runner.temp }}/panes
           if-no-files-found: ignore
-      - name: TEMP pictures in log
-        if: always()
-        run: |
-          cd "$RUNNER_TEMP/panes"
-          for f in *.png; do sips -s format jpeg -s formatOptions 60 "$f" --out "$f.jpg" >/dev/null; echo "BEGIN $f"; base64 -b 1000 -i "$f.jpg"; echo "END $f"; done
