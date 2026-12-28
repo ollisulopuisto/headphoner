@@ -21,3 +21,35 @@ jobs:
           python3 -I packaging/dmg/test_layout.py
       - name: Local ad-hoc build
         run: ./build-mac.sh
+
+  # The updater code is behind JP_SPARKLE, so the plain build never compiles it.
+  updater:
+    runs-on: macos-15
+    env:
+      SPARKLE_VERSION: '2.11.0'
+      SPARKLE_SHA256: 34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify Sparkle
+        run: |
+          dir="$RUNNER_TEMP/sparkle"; mkdir -p "$dir"
+          curl -fsSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$dir"
+          echo "HEADPHONER_SPARKLE_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Build with updater
+        run: ./build-mac.sh --check-updater
+      - name: Open each Settings pane
+        run: ./tests/settings_panes.sh build/updater-check/Headphoner.app "$RUNNER_TEMP/panes"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-panes
+          path: ${{ runner.temp }}/panes
+          if-no-files-found: ignore
+      - name: TEMP pictures in log
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/panes"
+          for f in *.png; do sips -s format jpeg -s formatOptions 60 "$f" --out "$f.jpg" >/dev/null; echo "BEGIN $f"; base64 -b 1000 -i "$f.jpg"; echo "END $f"; done
