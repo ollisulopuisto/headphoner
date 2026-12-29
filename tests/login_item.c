@@ -25,7 +25,5 @@ int main(void) {
     assert(JPLoginCheckbox(state)==JPLoginMixed);
     assert(JPLoginActionForStatus(state)==JPLoginUnregister);
     assert(JPLoginCheckbox(click(state,true,false))==JPLoginUnchecked);
-    assert(JPLoginActionForStatus(JPLoginUnavailable)==JPLoginNoAction);
-    assert(JPLoginCheckbox(JPLoginUnavailable)==JPLoginUnchecked);
     puts("PASS: login-item state, toggle direction, approval and unsuccessful changes");
 }

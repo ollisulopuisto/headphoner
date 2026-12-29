@@ -184,9 +184,11 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
         case SMAppServiceStatusNotRegistered: return JPLoginOff;
         case SMAppServiceStatusEnabled: return JPLoginEnabled;
         case SMAppServiceStatusRequiresApproval: return JPLoginNeedsApproval;
-        case SMAppServiceStatusNotFound: return JPLoginUnavailable;
+        // Also what macOS says about an app that has never been registered, so it must stay
+        // possible to turn on. If registering really cannot work, that call says why.
+        case SMAppServiceStatusNotFound: return JPLoginOff;
     }
-    return JPLoginUnavailable;
+    return JPLoginOff;
 }
 - (void)refreshLoginItem:(NSNotification *)note {
     (void)note;
@@ -194,16 +196,14 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     JPLoginCheckState check=JPLoginCheckbox(status);
     _openAtLogin.state=check==JPLoginChecked?NSControlStateValueOn:
         check==JPLoginMixed?NSControlStateValueMixed:NSControlStateValueOff;
-    _openAtLogin.enabled=JPLoginActionForStatus(status)!=JPLoginNoAction;
     NSString *help=status==JPLoginNeedsApproval?
         @"Waiting for approval in System Settings > Login Items. Click to turn this request off.":
-        status==JPLoginUnavailable?@"macOS could not find Headphoner's login item.":
         @"Open Headphoner when you log in to this Mac.";
     _openAtLogin.toolTip=help;
     [_openAtLogin setAccessibilityHelp:help];
     // The checkbox says the ordinary case itself; only a problem needs a line below it.
     _loginHelp.stringValue=help;
-    _loginHelp.hidden=status!=JPLoginNeedsApproval && status!=JPLoginUnavailable;
+    _loginHelp.hidden=status!=JPLoginNeedsApproval;
     [self fitWindow];
 }
 - (void)toggleLoginItem:(id)sender {
