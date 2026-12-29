@@ -2,9 +2,9 @@
 #include <stdbool.h>
 
 // The checkbox is a view of the system status, not a stored preference.
-typedef enum { JPLoginOff, JPLoginEnabled, JPLoginNeedsApproval, JPLoginUnavailable } JPLoginStatus;
+typedef enum { JPLoginOff, JPLoginEnabled, JPLoginNeedsApproval } JPLoginStatus;
 typedef enum { JPLoginUnchecked, JPLoginChecked, JPLoginMixed } JPLoginCheckState;
-typedef enum { JPLoginNoAction, JPLoginRegister, JPLoginUnregister } JPLoginAction;
+typedef enum { JPLoginRegister, JPLoginUnregister } JPLoginAction;
 
 static inline JPLoginCheckState JPLoginCheckbox(JPLoginStatus status) {
     if(status==JPLoginEnabled) return JPLoginChecked;
@@ -13,11 +13,5 @@ static inline JPLoginCheckState JPLoginCheckbox(JPLoginStatus status) {
 }
 
 static inline JPLoginAction JPLoginActionForStatus(JPLoginStatus status) {
-    switch(status) {
-        case JPLoginOff: return JPLoginRegister;
-        case JPLoginEnabled:
-        case JPLoginNeedsApproval: return JPLoginUnregister;
-        case JPLoginUnavailable: return JPLoginNoAction;
-    }
-    return JPLoginNoAction;
+    return status==JPLoginOff?JPLoginRegister:JPLoginUnregister;
 }
