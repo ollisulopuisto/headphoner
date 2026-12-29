@@ -1,5 +1,6 @@
 #include "peq.h"
 #include <ctype.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,9 +105,15 @@ bool peq_build(const Profile *p,double rate,DSP *out,char *err,size_t cap) {
 }
 static inline float apply_band(Coeff c,float z[2],float x) {
     float y=c.b0*x+z[0]; z[0]=c.b1*x-c.a1*y+z[1]; z[1]=c.b2*x-c.a2*y;
-    if(!isfinite(y) || !isfinite(z[0]) || !isfinite(z[1])) { z[0]=z[1]=0; y=0; }
-    if(fabsf(z[0])<1e-20f) z[0]=0;
-    if(fabsf(z[1])<1e-20f) z[1]=0;
+    // The guards cost more than the filter does, so they take one branch each in the
+    // common case: a finite, ordinary state asks three comparisons of one branch, and
+    // two states above the denormal threshold ask one more. A NaN or an infinity fails
+    // every comparison, so it is caught exactly as isfinite would catch it.
+    if(!(fabsf(y)<=FLT_MAX && fabsf(z[0])<=FLT_MAX && fabsf(z[1])<=FLT_MAX)) { z[0]=z[1]=0; y=0; }
+    if(fabsf(z[0])<1e-20f || fabsf(z[1])<1e-20f) {
+        if(fabsf(z[0])<1e-20f) z[0]=0;
+        if(fabsf(z[1])<1e-20f) z[1]=0;
+    }
     return y;
 }
 void peq_frame(DSP *d,float *l,float *r) {
