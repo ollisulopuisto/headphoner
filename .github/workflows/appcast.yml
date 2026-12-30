@@ -1,17 +1,14 @@
 name: Publish appcast
 
-# When a release is published (the draft from release.yml made public),
-# build a signed Sparkle appcast for its notarized ZIP and deploy it to
-# GitHub Pages at HEADPHONER_UPDATE_FEED. The feed lists only the latest
-# release: Sparkle never offers a downgrade, so older items add nothing.
+# When a release or a test version is published (a draft from release.yml made
+# public), build a signed Sparkle appcast for the notarized ZIPs and deploy it to
+# GitHub Pages at HEADPHONER_UPDATE_FEED. The feed lists the latest release and,
+# while it is newer, the latest test version (a pre-release) on the "test"
+# channel, which only apps with "Offer test versions too" on will see.
 on:
   release:
     types: [published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (default: latest published release)'
-        required: false
 
 permissions:
   contents: read
@@ -30,15 +27,15 @@ jobs:
   appcast:
     runs-on: macos-15
     steps:
-      - name: Pick release
-        id: release
+      - uses: actions/checkout@v4
+
+      - name: Pick release and test version
+        id: pick
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          tag=${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected tag '$tag'"; exit 1; }
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 -I scripts/appcast.py pick < "$RUNNER_TEMP/releases.json" | tee -a "$GITHUB_OUTPUT"
 
       - name: Fetch and verify Sparkle
         run: |
@@ -49,41 +46,37 @@ jobs:
           tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$dir"
           echo "SPARKLE_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Download release archive
+      - name: Download archives
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
+          RELEASE: ${{ steps.pick.outputs.release }}
+          TEST: ${{ steps.pick.outputs.test }}
         run: |
-          mkdir -p archives
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir archives \
-            --pattern 'Headphoner-*.zip' --pattern 'Headphoner-*.zip.sha256'
-          # The .sha256 names the CI build path, so compare the hash alone.
-          for sum in archives/*.sha256; do
-            [[ "$(shasum -a 256 "${sum%.sha256}" | cut -d' ' -f1)" == "$(cut -d' ' -f1 "$sum")" ]] \
-              || { echo "::error::Checksum mismatch for ${sum%.sha256}"; exit 1; }
-          done
-          rm archives/*.sha256
-          zips=(archives/*.zip)
-          [[ ${#zips[@]} -eq 1 && -f "${zips[0]}" ]] || { echo '::error::Expected one ZIP in the release'; exit 1; }
+          fetch() { # tag directory
+            gh release download "$1" --repo "$GITHUB_REPOSITORY" --dir "$2" \
+              --pattern 'Headphoner-*.zip' --pattern 'Headphoner-*.zip.sha256'
+            # The .sha256 names the CI build path, so compare the hash alone.
+            for sum in "$2"/*.sha256; do
+              [[ "$(shasum -a 256 "${sum%.sha256}" | cut -d' ' -f1)" == "$(cut -d' ' -f1 "$sum")" ]] \
+                || { echo "::error::Checksum mismatch for ${sum%.sha256}"; exit 1; }
+            done
+            rm "$2"/*.sha256
+            zips=("$2"/*.zip)
+            [[ ${#zips[@]} -eq 1 && -f "${zips[0]}" ]] || { echo "::error::Expected one ZIP in $1"; exit 1; }
+          }
+          fetch "$RELEASE" archives/release
+          if [[ -n "$TEST" ]]; then fetch "$TEST" archives/test; fi
 
       - name: Generate signed appcast
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-          TAG: ${{ steps.release.outputs.tag }}
+          RELEASE: ${{ steps.pick.outputs.release }}
+          TEST: ${{ steps.pick.outputs.test }}
         run: |
-          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SPARKLE_DIR/bin/generate_appcast" --ed-key-file - \
-            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
-            --link "https://github.com/$GITHUB_REPOSITORY/releases" \
-            --maximum-versions 1 -o appcast.xml archives
-          # -o is relative to the working directory, not the archives directory.
-          feed=appcast.xml
-          cat "$feed"
-          # The app requires a signed feed, a signed archive and its bundle ID.
-          grep -q '<!-- sparkle-signatures:' "$feed" || { echo '::error::Feed is not signed'; exit 1; }
-          grep -q 'sparkle:edSignature=' "$feed" || { echo '::error::Archive is not signed'; exit 1; }
-          grep -q '<sparkle:bundleIdentifier>local.jackpeq.prototype</sparkle:bundleIdentifier>' "$feed" \
-            || { echo '::error::Feed lacks the bundle identifier'; exit 1; }
-          mkdir -p site && cp "$feed" site/appcast.xml
+          mkdir -p site
+          args=(site/appcast.xml "$RELEASE" archives/release)
+          if [[ -n "$TEST" ]]; then args+=("$TEST" archives/test); fi
+          ./scripts/make_appcast.sh "${args[@]}"
           printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=https://github.com/%s/releases"><title>Headphoner</title>\n' \
             "$GITHUB_REPOSITORY" > site/index.html
 

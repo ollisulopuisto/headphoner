@@ -33,7 +33,7 @@
 
 ## Native acceptance checklist
 
-- Launch and let it idle: no requests without a click. Click Check for Updates in the app menu, and again in Settings > General, and confirm only the deliberate check contacts the feed. There is no install until accepted. Try cancel, no update, offline, a valid update and an unsigned/mismatched fixture. Invalid fixtures must never install. Test on a real Mac; a cross-link is not a notarization, Gatekeeper, network or install test.
+- Launch and let it idle: the feed is read once a day and nothing else is requested. When an older build finds an update while another app is in front, no window opens and the menu shows Update to …; choosing it opens the update. Turn off the daily check in Settings > General: then only Check for Updates (there or in the app menu) contacts the feed. There is no install until accepted. Try cancel, no update, offline, a valid update and an unsigned/mismatched fixture. Invalid fixtures must never install. Test on a real Mac; a cross-link is not a notarization, Gatekeeper, network or install test.
 - Check and cancel while EQ is playing: those should leave normal audio flow alone. On an approved install/relaunch, verify the tap releases and direct audio survives. Existing local presets and shortcuts should remain because the bundle identifier is unchanged; macOS may ask for System Audio Recording again. Start in bypass after relaunch.
 - Existing local 0.3.1 has no updater. The first signed updater-enabled app needs a manual install; quit the former Jack PEQ app first. This build uses Headphoner for display and executable names but retains the established bundle identifier.
 
@@ -41,12 +41,24 @@
 
 `.github/workflows/ci.yml` runs the portable tests and the ad-hoc local build on every push and PR. `.github/workflows/release.yml` repeats steps 1–5 on a `macos-15` runner when a `vX.Y.Z` tag matching `CFBundleShortVersionString` is pushed, and attaches the notarized ZIP, its Sparkle signature and SHA-256, plus a signed and notarized DMG for first installs (Selkeä's installer window, `packaging/dmg/`), to a **draft** release. Running it manually produces only a workflow artifact.
 
-Publishing the draft release runs `.github/workflows/appcast.yml`: it downloads the release ZIP, checks its SHA-256, runs Sparkle's `generate_appcast` with `SPARKLE_ED_PRIVATE_KEY` (signing the archive and the feed, with `sparkle:bundleIdentifier`) and deploys `appcast.xml` to GitHub Pages, which serves `HEADPHONER_UPDATE_FEED`. The feed lists only the latest release. Pages must use **GitHub Actions** as its source, and the `github-pages` environment must allow `v*` tags to deploy. To republish an existing release's feed, run the workflow by hand with its tag.
+Publishing the draft release runs `.github/workflows/appcast.yml`: it downloads the release ZIP, checks its SHA-256, runs Sparkle's `generate_appcast` with `SPARKLE_ED_PRIVATE_KEY` (signing the archive and the feed, with `sparkle:bundleIdentifier`) and deploys `appcast.xml` to GitHub Pages, which serves `HEADPHONER_UPDATE_FEED`. The feed lists the latest release and, while its build number is higher, the latest test version. Pages must use **GitHub Actions** as its source, and the `github-pages` environment must allow `v*` tags to deploy. To republish an existing release's feed, run the workflow by hand; it always takes the latest ones.
 
 Repository secrets (same names as kuulas, solmu and postilaatikko): `BUILD_CERTIFICATE_BASE64` (base64 of the Developer ID .p12), `P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_PASSWORD` (app-specific password) and `SPARKLE_ED_PRIVATE_KEY` (`bin/generate_keys -x`). Repository variables: `APPLE_TEAM_ID`, `HEADPHONER_SIGN_IDENTITY`, `HEADPHONER_UPDATE_FEED`, `HEADPHONER_UPDATE_PUBLIC_KEY`.
 
 To release without pushing a tag, run `release.yml` by hand on `main` with **draft_release** ticked. It makes the same draft for the version in `Info.plist`; publishing the draft creates the tag, and the run that tag starts stops at once because the release exists.
 
+### Test versions
+
+A test version reaches only people who turned on **Offer test versions too** in Settings > General. The repository is public, so anyone can still download it.
+
+1. Raise `CFBundleVersion` in `Info.plist` (and the date, if it has changed) and merge.
+2. Run `release.yml` by hand on `main` with **draft_release** and **test_version** ticked. It makes a draft pre-release tagged `vX.Y.Z-test.BUILD`.
+3. Publish the draft and leave **Set as a pre-release** ticked. The feed then has it on Sparkle's `test` channel.
+
+The release after it needs a higher `CFBundleVersion` again; the workflow stops if the number is not above everything in the feed. Sparkle never goes back: someone who turns test versions off keeps theirs until a newer release.
+
+CI makes a feed with Sparkle's own tools and a throwaway key (`tests/appcast_feed.sh`), so the channel and the signature are checked before anything is published.
+
 ## Versioning
 
-Use the Helsinki release date in `YYYY.M.D` calendar format for `CFBundleShortVersionString` (`2026.12.16`, for example). `CFBundleVersion` remains a monotonically increasing integer; bump it for every distributed build, including another build on the same date. A release tag is `v` followed by the three-part calendar version. A same-day test build needs no new tag or public release; identify it by the build number and commit. Never reuse a build number for a different distributed binary.
+Use the Helsinki release date in `YYYY.M.D` calendar format for `CFBundleShortVersionString` (`2026.12.16`, for example). `CFBundleVersion` remains a monotonically increasing integer; bump it for every distributed build, including another build on the same date. A release tag is `v` followed by the three-part calendar version. A test version's tag also ends in `-test.` and its build number. Never reuse a build number for a different distributed binary.

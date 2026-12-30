@@ -5,6 +5,8 @@ name: Signed release
 # Run manually to do the same without creating a release (artifact only), or
 # tick draft_release on main to get the draft without pushing a tag: GitHub
 # then makes the tag when the draft is published, and that tag builds nothing.
+# Tick test_version too for a test version: a draft pre-release tagged
+# vX.Y.Z-test.BUILD, offered only to people who asked for test versions.
 on:
   push:
     tags: ['v*']
@@ -12,6 +14,10 @@ on:
     inputs:
       draft_release:
         description: 'Create a draft release for the version in Info.plist (main only)'
+        type: boolean
+        default: false
+      test_version:
+        description: 'Make it a test version (tag vX.Y.Z-test.BUILD, pre-release)'
         type: boolean
         default: false
 
@@ -32,6 +38,7 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
       draft_tag: ${{ steps.plan.outputs.draft_tag }}
+      label: ${{ steps.plan.outputs.label }}
     steps:
       - uses: actions/checkout@v4
       - name: Decide what to build
@@ -39,15 +46,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DRAFT: ${{ inputs.draft_release }}
+          TEST: ${{ inputs.test_version }}
+          FEED: ${{ vars.HEADPHONER_UPDATE_FEED }}
         run: |
           version=$(python3 -I -c 'import plistlib; print(plistlib.load(open("Info.plist", "rb"))["CFBundleShortVersionString"])')
-          tag="v$version"; build=true; draft_tag=
+          number=$(python3 -I -c 'import plistlib; print(plistlib.load(open("Info.plist", "rb"))["CFBundleVersion"])')
+          label="$version"
+          if [[ "$TEST" == true || ( "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == *-test.* ) ]]; then label="$version-test.$number"; fi
+          tag="v$label"; build=true; draft_tag=
           # Drafts have no tag yet, so look through the list, not by tag. A failed lookup stops here.
           state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             | jq -r --arg tag "$tag" '[.[] | select(.tag_name == $tag) | if .draft then "draft" else "published" end] | first // "none"')
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            draft_tag="$GITHUB_REF_NAME"
-            if [[ "$GITHUB_REF_NAME" == "$tag" && "$state" == published ]]; then
+            [[ "$GITHUB_REF_NAME" == "$tag" ]] || { echo "::error::Tag $GITHUB_REF_NAME does not match Info.plist ($tag)"; exit 1; }
+            draft_tag="$tag"
+            if [[ "$state" == published ]]; then
               build=false; echo "::notice::$tag is already published; nothing to build."
             fi
           elif [[ "$DRAFT" == true ]]; then
@@ -56,6 +69,11 @@ jobs:
             if [[ -n $(git ls-remote --tags origin "refs/tags/$tag") ]]; then echo "::error::Tag $tag exists; bump the version."; exit 1; fi
             draft_tag="$tag"
           fi
+          if [[ "$build" == true && -n "$draft_tag" ]]; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/feed.xml" "$FEED"
+            python3 -I scripts/appcast.py check-build "$number" < "$RUNNER_TEMP/feed.xml"
+          fi
+          echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "draft_tag=$draft_tag" >> "$GITHUB_OUTPUT"
 
@@ -70,15 +88,6 @@ jobs:
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check version
-        id: version
-        run: |
-          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match Info.plist version $version"; exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Portable tests
         run: |
@@ -137,7 +146,7 @@ jobs:
       - name: Build, sign and notarize DMG
         id: dmg
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.label }}
           DMG_WELCOME_CAPTURE_LOG: '1'
         run: |
           dmg="build/updater/Headphoner-$VERSION.dmg"
@@ -165,7 +174,7 @@ jobs:
         id: package
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.label }}
         run: |
           zip="build/updater/Headphoner-$VERSION.zip"
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent build/updater/Headphoner.app "$zip"
@@ -177,7 +186,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Headphoner-${{ steps.version.outputs.version }}
+          name: Headphoner-${{ needs.plan.outputs.label }}
           path: |
             ${{ steps.package.outputs.zip }}
             ${{ steps.package.outputs.zip }}.sparkle-signature.txt
@@ -195,10 +204,11 @@ jobs:
         run: |
           # With a pushed tag, insist on it. Otherwise publishing tags the commit built here.
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then at=(--verify-tag); else at=(--target "$GITHUB_SHA"); fi
+          pre=(); if [[ "$TAG" == *-test.* ]]; then pre=(--prerelease); fi
           gh release create "$TAG" --draft "${at[@]}" \
             --title "Headphoner ${TAG#v}" \
             --notes "Signed, notarized build. Sparkle: $(cat "$ZIP.sparkle-signature.txt")" \
-            "$DMG" "$DMG.sha256" "$ZIP" "$ZIP.sparkle-signature.txt" "$ZIP.sha256"
+            ${pre[@]+"${pre[@]}"} "$DMG" "$DMG.sha256" "$ZIP" "$ZIP.sparkle-signature.txt" "$ZIP.sha256"
 
       - name: Remove keychain
         if: always()

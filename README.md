@@ -107,4 +107,4 @@ Native import check: in a fresh test profile, open **Paste Text…** from Welcom
 
 ### Optional signed updater
 
-The normal local build remains offline and has no updater. For the opt-in release build, see [building and signing Headphoner on your Mac](docs/local-update-build.md). No release or feed is configured by default.
+The normal local build remains offline and has no updater. For the opt-in release build, see [building and signing Headphoner on your Mac](docs/local-update-build.md). Released versions look for a new one once a day and ask before installing; Settings > General turns that off and has **Offer test versions too**. Versions up to 2026.12.30 check only when you choose **Check for Updates…**.

@@ -56,10 +56,13 @@ static NSString *const PaneNames[PANE_COUNT]={@"General",@"Presets",@"Shortcuts"
 static NSString *const PaneIcons[PANE_COUNT]={@"gearshape",@"headphones",@"keyboard"};
 static NSString *const PaneKey=@"SettingsPane";
 static const CGFloat SettingsWidth=680;
+#ifdef JP_SPARKLE
+static NSString *const TestVersionsKey=@"OfferTestVersions";
+#endif
 
 @interface JackApp : NSObject <NSApplicationDelegate, NSToolbarDelegate
 #ifdef JP_SPARKLE
-, SPUUpdaterDelegate
+, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
 #endif
 >
 - (void)hotAction:(unsigned)i pressed:(BOOL)pressed;
@@ -130,7 +133,8 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     JPCatalogPicker *_catalogPicker;
 #ifdef JP_SPARKLE
     SPUStandardUpdaterController *_updates;
-    BOOL _updateAuthorized, _installingUpdate;
+    NSString *_pendingUpdate; // Found by the daily check, not shown yet.
+    BOOL _installingUpdate;
 #endif
 }
 - (void)resizeSlotState:(int)count {
@@ -241,6 +245,10 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(userWindowWillClose:)
         name:NSWindowWillCloseNotification object:nil];
     _engine=[JPEngine new]; _manual=_active=-1;
+#ifdef JP_SPARKLE
+    // Settings reads its choices, so it exists before the window. It starts at the end.
+    _updates=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO updaterDelegate:self userDriverDelegate:self];
+#endif
     [self loadPrefs]; [self buildMainMenu]; [self buildWindow]; [self initializeShortcuts];
     _item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     _item.button.title=@""; _item.button.imagePosition=NSImageOnly;
@@ -268,6 +276,9 @@ static JPLoginStatus LoginStatus(SMAppServiceStatus status) {
     for(int i=0;i<_slotCount;i++) if(_ready[i]) { anyReady=YES; break; }
     if(!anyReady && ![NSUserDefaults.standardUserDefaults boolForKey:@"OnboardingDoneV1"]) [self showOnboarding:nil];
     else [self showWindow:nil];
+#ifdef JP_SPARKLE
+    [_updates startUpdater];
+#endif
 }
 - (void)watchSystem:(BOOL)add {
     AudioObjectPropertySelector props[]={kAudioHardwarePropertyDefaultOutputDevice,kAudioHardwarePropertyDevices};
@@ -486,8 +497,17 @@ static NSTextField *HelpLabel(NSString *text) {
     NSMutableArray<NSView *> *rows=[NSMutableArray arrayWithObject:[self formRow:@"Startup" control:_openAtLogin help:_loginHelp]];
 #ifdef JP_SPARKLE
     NSBox *rule=[NSBox new]; rule.boxType=NSBoxSeparator; [rows addObject:rule];
-    [rows addObject:[self formRow:@"Updates" control:JPButton(@"Check for Updates…",self,@selector(checkForUpdates:))
-        help:HelpLabel(@"Headphoner goes online for updates only when you ask.")]];
+    NSButton *automatic=[NSButton checkboxWithTitle:@"Check for updates once a day" target:self action:@selector(toggleAutomaticUpdates:)];
+    automatic.state=_updates.updater.automaticallyChecksForUpdates?NSControlStateValueOn:NSControlStateValueOff;
+    [rows addObject:[self formRow:@"Updates" control:automatic
+        help:HelpLabel(@"Nothing is installed until you agree. If you turn this off, Headphoner goes online only when you ask.")]];
+    NSDictionary *info=NSBundle.mainBundle.infoDictionary;
+    [rows addObject:[self formRow:@"" control:JPButton(@"Check for Updates…",self,@selector(checkForUpdates:))
+        help:HelpLabel([NSString stringWithFormat:@"You have version %@ (build %@).",info[@"CFBundleShortVersionString"],info[@"CFBundleVersion"]])]];
+    NSButton *test=[NSButton checkboxWithTitle:@"Offer test versions too" target:self action:@selector(toggleTestVersions:)];
+    test.state=[NSUserDefaults.standardUserDefaults boolForKey:TestVersionsKey]?NSControlStateValueOn:NSControlStateValueOff;
+    [rows addObject:[self formRow:@"Test versions" control:test
+        help:HelpLabel(@"Try new things early. If you turn this off, a test version stays until the next release replaces it.")]];
 #endif
     NSStackView *form=Stack(NSUserInterfaceLayoutOrientationVertical,SelkeaSpace6,rows);
     form.translatesAutoresizingMaskIntoConstraints=NO; [pane addSubview:form];
@@ -608,20 +628,30 @@ static NSTextField *HelpLabel(NSString *text) {
 #ifdef JP_SPARKLE
 - (void)checkForUpdates:(id)sender {
     if(_terminating || _installingUpdate)return;
-    if(!_updates) {
-        _updates=[[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO updaterDelegate:self userDriverDelegate:nil];
-        [_updates startUpdater];
-    }
-    if(!_updates.updater.canCheckForUpdates || _updates.updater.sessionInProgress)return;
-    _updateAuthorized=YES;
-    [_updates checkForUpdates:sender]; // Sparkle asks its delegate asynchronously.
+    // Also true while a found update waits: Sparkle then brings that one to the front.
+    if(!_updates.updater.canCheckForUpdates)return;
+    [NSApp activateIgnoringOtherApps:YES];
+    [_updates checkForUpdates:sender];
 }
-- (BOOL)updater:(SPUUpdater *)updater mayPerformUpdateCheck:(SPUUpdateCheck)check error:(NSError **)error {
+- (void)toggleAutomaticUpdates:(NSButton *)box { _updates.updater.automaticallyChecksForUpdates=box.state==NSControlStateValueOn; }
+- (void)toggleTestVersions:(NSButton *)box {
+    [NSUserDefaults.standardUserDefaults setBool:box.state==NSControlStateValueOn forKey:TestVersionsKey];
+}
+- (NSSet<NSString *> *)allowedChannelsForUpdater:(SPUUpdater *)updater {
     (void)updater;
-    if(_updateAuthorized && check==SPUUpdateCheckUpdates) { _updateAuthorized=NO; return YES; }
-    if(error) *error=[NSError errorWithDomain:@"Headphoner.ManualUpdates" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Updates are checked only when requested."}];
-    return NO;
+    return [NSUserDefaults.standardUserDefaults boolForKey:TestVersionsKey]?[NSSet setWithObject:@"test"]:[NSSet set];
 }
+// The daily check must not put a window over someone's work: unless Sparkle finds the moment
+// right (just launched, or the Mac is idle), the update waits in the menu.
+- (BOOL)supportsGentleScheduledUpdateReminders { return YES; }
+- (BOOL)standardUserDriverShouldHandleShowingScheduledUpdate:(SUAppcastItem *)update andInImmediateFocus:(BOOL)immediateFocus {
+    (void)update; return immediateFocus;
+}
+- (void)standardUserDriverWillHandleShowingUpdate:(BOOL)handled forUpdate:(SUAppcastItem *)update state:(SPUUserUpdateState *)state {
+    (void)state;
+    if(!handled) { _pendingUpdate=[update.displayVersionString copy]; [self refresh]; }
+}
+- (void)standardUserDriverWillFinishUpdateSession { _pendingUpdate=nil; [self refresh]; }
 - (void)updater:(SPUUpdater *)updater willInstallUpdate:(SUAppcastItem *)item {
     (void)updater; (void)item;
     _installingUpdate=YES; _armed=NO; _manual=-1;
@@ -629,7 +659,6 @@ static NSTextField *HelpLabel(NSString *text) {
 }
 - (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)check error:(NSError *)error {
     (void)updater; (void)check;
-    _updateAuthorized=NO;
     if(error && _installingUpdate) { _installingUpdate=NO; [self observeRoute]; }
 }
 #endif
@@ -1278,6 +1307,12 @@ static NSTextField *HelpLabel(NSString *text) {
     _assign.toolTip=_assign.enabled?@"Choose a preset for the current jack mode.":@"Import a preset and connect a supported jack to assign it.";
     [_menu removeAllItems];
     NSMenuItem *item=nil;
+#ifdef JP_SPARKLE
+    if(_pendingUpdate) {
+        [_menu addItemWithTitle:[NSString stringWithFormat:@"Update to %@…",_pendingUpdate] action:@selector(checkForUpdates:) keyEquivalent:@""].target=self;
+        [_menu addItem:NSMenuItem.separatorItem];
+    }
+#endif
     // A settled, explicitly unplugged jack cannot use EQ. Keep the armed state.
     BOOL showToggle=_stable!=JACK_EMPTY;
     if(showToggle) {
@@ -1293,7 +1328,7 @@ static NSTextField *HelpLabel(NSString *text) {
         item.target=self; item.tag=i; item.enabled=action!=SLOT_UNAVAILABLE; [self showKey:(unsigned)i+1 on:item];
         if(_active==i) item.state=_engine.wet?NSControlStateValueOn:NSControlStateValueMixed;
     }
-    if(_menu.numberOfItems) [_menu addItem:NSMenuItem.separatorItem];
+    if(_menu.numberOfItems && !_menu.itemArray.lastObject.separatorItem) [_menu addItem:NSMenuItem.separatorItem];
     [_menu addItemWithTitle:@"Manage Presets…" action:@selector(showPresets:) keyEquivalent:@""].target=self;
     [_menu addItemWithTitle:@"Settings…" action:@selector(showWindow:) keyEquivalent:@","].target=self;
     [_menu addItemWithTitle:@"Quit Headphoner" action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;

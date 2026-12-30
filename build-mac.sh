@@ -50,7 +50,9 @@ if [[ "$updater" == --with-updater ]]; then
   add() { /usr/bin/plutil -insert "$1" "-$2" "$3" "$plist"; }
   add SUFeedURL string "$HEADPHONER_UPDATE_FEED"
   add SUPublicEDKey string "$HEADPHONER_UPDATE_PUBLIC_KEY"
-  for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsAutomaticUpdates SUEnableSystemProfiling; do add "$key" bool false; done
+  # Look once a day; installing restarts the app and its EQ, so it always asks first.
+  add SUEnableAutomaticChecks bool true
+  for key in SUAutomaticallyUpdate SUAllowsAutomaticUpdates SUEnableSystemProfiling; do add "$key" bool false; done
   for key in SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do add "$key" bool true; done
   extra=(-DJP_SPARKLE -F "$app/Contents/Frameworks" -framework Sparkle -Wl,-rpath,@executable_path/../Frameworks)
 fi
