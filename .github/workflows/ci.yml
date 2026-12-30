@@ -42,6 +42,8 @@ jobs:
         run: ./build-mac.sh --check-updater
       - name: Open each Settings pane
         run: ./tests/settings_panes.sh build/updater-check/Headphoner.app "$RUNNER_TEMP/panes"
+      - name: Make an update feed
+        run: ./tests/appcast_feed.sh build/updater-check/Headphoner.app
       - uses: actions/upload-artifact@v4
         if: always()
         with:

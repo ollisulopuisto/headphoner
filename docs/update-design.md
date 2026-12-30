@@ -1,6 +1,6 @@
 # Headphoner update design
 
-**Status:** Proposal only. This document does not enable an updater or publish anything.
+**Status:** Built, with one change of mind. On 2026-12-30 the owner chose automatic checks and test versions, so the manual-only parts and "no beta feeds" below no longer hold: Headphoner looks once a day, and Settings can turn that off. Installing still always asks. How it works now is in [local-update-build.md](local-update-build.md).
 
 ## Recommendation
 

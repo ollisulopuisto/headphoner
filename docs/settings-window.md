@@ -4,7 +4,7 @@ Settings follows Selkeä's Settings section: a toolbar of panes, the pane's name
 
 | Pane | Holds |
 |---|---|
-| General | Open at Login, updates (in builds with Sparkle) |
+| General | Open at Login; the daily update check, Check for Updates… and test versions (in builds with Sparkle) |
 | Presets | EQ status and switch, the preset list, auto-switch by jack mode |
 | Shortcuts | Global shortcuts |
 
@@ -13,7 +13,6 @@ Settings follows Selkeä's Settings section: a toolbar of panes, the pane's name
 - **Lists scroll.** Presets has no fixed number of rows. The window grows to ten presets, then the list scrolls; Shortcuts scrolls when it is taller than 520 pt.
 - **Shortcuts is a pane of its own.** It is not in Selkeä's list of panes, but its rows do not fit under the preset list.
 - **No search field.** Three small panes do not need one.
-- **No daily update check.** Headphoner goes online only when asked; see [update-design.md](update-design.md).
 
 ## Checked in CI
 
