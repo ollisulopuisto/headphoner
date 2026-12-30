@@ -148,5 +148,18 @@ int main(void) {
     assert(preflight_step(&late,5,20,0,false)==PREFLIGHT_WAIT);
     assert(preflight_step(&late,5.1,21,2,false)==PREFLIGHT_WAIT);
     assert(preflight_step(&late,5.2,22,4,false)==PREFLIGHT_ENGAGE);
+    // Sound that has already stopped must not engage: the cut-over check would
+    // bypass 0.6 s later and clear the armed flag. Only audio still playing,
+    // heard on two ticks in a row, engages.
+    Preflight blip={0}; preflight_begin(&blip,0);
+    assert(preflight_step(&blip,30,40,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&blip,30.18,41,3,false)==PREFLIGHT_WAIT);
+    // Sound heard only inside the settle is not consumed: the next sound engages.
+    Preflight early={0}; preflight_begin(&early,0);
+    assert(preflight_step(&early,.1,1,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,.3,2,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,.48,3,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,20,60,4,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,20.2,70,6,false)==PREFLIGHT_ENGAGE);
     puts("PASS: parser, filter response, channel isolation, clipping, preset rules, missed/duplicate route events, watchdog gating and the wait-for-audio preflight");
 }
