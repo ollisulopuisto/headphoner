@@ -1,4 +1,5 @@
 #include "../src/peq.h"
+#include "../src/preflight.h"
 #include "../src/route.h"
 #include "../src/shortcut.h"
 #include <assert.h>
@@ -130,5 +131,35 @@ int main(void) {
     assert(!jp_valid_shortcut((JPShortcut){true,53,JP_COMMAND}));
     assert(!jp_valid_shortcut((JPShortcut){true,56,JP_COMMAND}));
     shortcut[10]=(JPShortcut){0}; assert(jp_shortcut_conflict(shortcut,JP_LEGACY_SHORTCUT_ACTIONS,0,jp_default_shortcut(10))==-1);
-    puts("PASS: parser, filter response, channel isolation, clipping, preset rules, missed/duplicate route events and watchdog gating");
+    // A quiet room must not end the wait: EQ starts with the first sound.
+    Preflight pre={0}; preflight_begin(&pre,100);
+    assert(preflight_step(&pre,100.1,1,0,false)==PREFLIGHT_WAIT);
+    for(int i=0;i<600;i++) assert(preflight_step(&pre,100.2+i*.18,2+(unsigned long)i,0,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&pre,208.6,700,1,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&pre,208.7,701,3,false)==PREFLIGHT_ENGAGE);
+    // A tap that stops delivering buffers, or an unsupported layout, still ends the wait at once.
+    Preflight dead={0}; preflight_begin(&dead,0);
+    assert(preflight_step(&dead,.5,1,0,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&dead,1.9,1,0,false)==PREFLIGHT_TAP_DEAD);
+    Preflight bad={0}; preflight_begin(&bad,0);
+    assert(preflight_step(&bad,.5,1,0,true)==PREFLIGHT_BAD_BUFFERS);
+    // Silence first, then sound in the same tap: engage once it settles.
+    Preflight late={0}; preflight_begin(&late,0);
+    assert(preflight_step(&late,5,20,0,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&late,5.1,21,2,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&late,5.2,22,4,false)==PREFLIGHT_ENGAGE);
+    // Sound that has already stopped must not engage: the cut-over check would
+    // bypass 0.6 s later and clear the armed flag. Only audio still playing,
+    // heard on two ticks in a row, engages.
+    Preflight blip={0}; preflight_begin(&blip,0);
+    assert(preflight_step(&blip,30,40,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&blip,30.18,41,3,false)==PREFLIGHT_WAIT);
+    // Sound heard only inside the settle is not consumed: the next sound engages.
+    Preflight early={0}; preflight_begin(&early,0);
+    assert(preflight_step(&early,.1,1,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,.3,2,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,.48,3,3,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,20,60,4,false)==PREFLIGHT_WAIT);
+    assert(preflight_step(&early,20.2,70,6,false)==PREFLIGHT_ENGAGE);
+    puts("PASS: parser, filter response, channel isolation, clipping, preset rules, missed/duplicate route events, watchdog gating and the wait-for-audio preflight");
 }
