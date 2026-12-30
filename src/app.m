@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "engine.h"
 #import "catalog.h"
+#include "preflight.h"
 #include "route.h"
 #include "login_item.h"
 #import "preset_prefs.h"
@@ -100,11 +101,10 @@ static OSStatus JPHandleHotkey(EventHandlerCallRef next,EventRef ev,void *user) 
     dispatch_queue_t _listenerQueue;
     unsigned _watchMask,_systemMask;
     BOOL _terminating;
-    NSTimeInterval _started;
+    Preflight _preflight;
     unsigned long _priorCallbacks,_preflightSignal;
-    NSTimeInterval _wetStarted;
+    NSTimeInterval _wetStarted,_lastCallback;
     unsigned long _wetOutputAtStart;
-    NSTimeInterval _lastCallback;
     NSString *_fault,*_badgeName;
     JPEngine *_engine;
     NSTimer *_fallback,*_settle,*_watchdog;
@@ -1125,7 +1125,7 @@ static NSTextField *HelpLabel(NSString *text) {
 - (void)stopAudio {
     if(_active>=0) JPDebug("stop profile slot=%d: %s",_active+1,_engine.bufferSummary.UTF8String);
     [_watchdog invalidate]; _watchdog=nil;
-    [_engine stop]; _active=-1; _wetStarted=0; _preflightSignal=0; _wetOutputAtStart=0;
+    [_engine stop]; _active=-1; _wetStarted=0; _preflightSignal=0; _wetOutputAtStart=0; _preflight=(Preflight){0};
 }
 - (void)willSleep:(NSNotification *)n {
     (void)n; _sleeping=YES; memset(_held,0,_heldData.length); [_settle invalidate]; _settle=nil;
@@ -1151,25 +1151,32 @@ static NSTextField *HelpLabel(NSString *text) {
     if(_engine.active) {
         unsigned long callbacks=_engine.callbacks, signal=_engine.signalCallbacks;
         NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
-        if(callbacks!=_priorCallbacks) { _priorCallbacks=callbacks; _lastCallback=now; }
-        if(_engine.invalidBuffers || now-_lastCallback>1.2) {
-            [self abandon:@"The tap did not return supported stereo buffers. Bypassed."]; dirty=YES;
-        } else if(!_engine.wet) {
-            if(signal>=3 && signal!=_preflightSignal && now-_started>.25) {
+        if(_engine.wet) {
+            if(callbacks!=_priorCallbacks) { _priorCallbacks=callbacks; _lastCallback=now; }
+            if(_engine.invalidBuffers || now-_lastCallback>1.2) {
+                [self abandon:@"The tap did not return supported stereo buffers. Bypassed."]; dirty=YES;
+            } else if(_wetStarted && now-_wetStarted>.6) {
+                if(signal==_preflightSignal || _engine.outputSignalCallbacks==_wetOutputAtStart) [self abandon:@"Signal stopped during EQ cut-over. Bypassed."];
+                else JPDebug("cut-over continued: %s",_engine.bufferSummary.UTF8String);
+                _wetStarted=0; dirty=YES;
+            }
+        } else switch(preflight_step(&_preflight,now,callbacks,signal,_engine.invalidBuffers)) {
+            case PREFLIGHT_ENGAGE: {
                 NSString *error=nil;
                 [self observeRoute];  // Fresh route read before muting the native path.
                 if(!_engine.active || ![self canPlayPreset])return;
                 JPDebug("preflight ready: %s",_engine.bufferSummary.UTF8String);
-                if([_engine engage:&error]) { _wetStarted=now; _preflightSignal=_engine.signalCallbacks; _wetOutputAtStart=_engine.outputSignalCallbacks; }
-                else [self abandon:error?:@"Could not safely engage EQ. Bypassed."];
-                dirty=YES;
-            } else if(now-_started>8) {
-                [self abandon:@"No signal reached the tap. Play audio, check System Audio Recording, then try again. Bypassed."]; dirty=YES;
-            } else _preflightSignal=signal;
-        } else if(_wetStarted && now-_wetStarted>.6) {
-            if(signal==_preflightSignal || _engine.outputSignalCallbacks==_wetOutputAtStart) [self abandon:@"Signal stopped during EQ cut-over. Bypassed."];
-            else JPDebug("cut-over continued: %s",_engine.bufferSummary.UTF8String);
-            _wetStarted=0; dirty=YES;
+                if([_engine engage:&error]) {
+                    _wetStarted=now; _preflightSignal=_engine.signalCallbacks; _wetOutputAtStart=_engine.outputSignalCallbacks;
+                    _priorCallbacks=callbacks; _lastCallback=now;
+                } else [self abandon:error?:@"Could not safely engage EQ. Bypassed."];
+                dirty=YES; break;
+            }
+            // A tap that stops delivering buffers, or an unsupported layout, still ends the wait at once.
+            case PREFLIGHT_TAP_DEAD:
+            case PREFLIGHT_BAD_BUFFERS:
+                [self abandon:@"The tap did not return supported stereo buffers. Bypassed."]; dirty=YES; break;
+            case PREFLIGHT_WAIT: break;
         }
     }
     if(dirty) [self refresh];
@@ -1189,7 +1196,7 @@ static NSTextField *HelpLabel(NSString *text) {
         NSString *why=nil;
         JPDebug("starting unmuted preflight for slot %d (output=%u, %.0f Hz)",pick+1,output,hz);
         if([_engine start:output profile:&_profiles[pick] error:&why]) {
-            _active=pick; _started=_lastCallback=NSProcessInfo.processInfo.systemUptime; _priorCallbacks=0; [self startWatchdog];
+            _active=pick; preflight_begin(&_preflight,NSProcessInfo.processInfo.systemUptime); _priorCallbacks=0; [self startWatchdog];
         } else [self abandon:why?:@"Could not enable the tap. Bypassed."];
     }
     [self refresh];
@@ -1219,17 +1226,18 @@ static NSTextField *HelpLabel(NSString *text) {
         button.image=image;
         _badgeName=name;
     }
-    NSString *label=slot?[NSString stringWithFormat:@"Headphoner: EQ active, preset %d, %@",slot,_prefs[_active][@"name"]]:@"Headphoner: direct playback, EQ off";
+    NSString *label=slot?[NSString stringWithFormat:@"Headphoner: EQ active, preset %d, %@",slot,_prefs[_active][@"name"]]:
+        _active>=0?@"Headphoner: waiting for audio, EQ off":@"Headphoner: direct playback, EQ off";
     if(![button.toolTip isEqualToString:label]) { button.toolTip=label; [button setAccessibilityLabel:label]; }
 }
 - (void)refresh {
     BOOL supported=[self canPlayPreset];
     BOOL wet=_active>=0 && _engine.wet;
     _headline.stringValue=wet?[NSString stringWithFormat:@"EQ active: %@",_prefs[_active][@"name"]]:
-        _active>=0?@"Checking EQ · direct audio":_armed?@"EQ armed · direct audio":@"EQ bypassed · direct audio";
+        _active>=0?@"Waiting for audio · direct audio":_armed?@"EQ armed · direct audio":@"EQ bypassed · direct audio";
     _start.title=_armed?@"Bypass EQ":@"Enable EQ";
     _start.toolTip=[self tip:_start.title action:0];
-    NSString *note=_fault?:(_active>=0 && !wet?@"Play audio to finish checking EQ.":
+    NSString *note=_fault?:(_active>=0 && !wet?@"EQ starts with the first sound.":
         !supported?@"Plug in directly and select the built-in output in Sound settings.":nil);
     _note.stringValue=note?[NSString stringWithFormat:@"%@ · %@",LabelFor(_stable),note]:
         [NSString stringWithFormat:@"Built-in headphone jack · %@",LabelFor(_stable)];

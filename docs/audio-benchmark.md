@@ -5,7 +5,7 @@ The harness reports two different things: added delay measured through the physi
 ## Added latency at the jack
 
 - Keep the same Mac, output route, volume, sample rate, source and recorder settings for both runs. Use a low test level. Use an appropriate attenuated input or external recorder, not a direct unprotected connection to a microphone input. Capture both channels on the same recorder clock: channel 1 is a fixed reference signal independent of Headphoner, channel 2 is the headphone jack's return. The other headphone channel is **not** an independent reference because both channels go through Headphoner.
-- Play at least 20 short, widely spaced pulses (one per second works). Start and end with silence. Record with **Bypass EQ**, then repeat with `examples/neutral.txt` imported and genuinely active. Don't count “Checking EQ” as processing. Use the same gain and threshold settings for both, and verify neither capture clips. Export separate stereo 16-bit PCM WAV files at the same sample rate.
+- Play at least 20 short, widely spaced pulses (one per second works). Start and end with silence. Record with **Bypass EQ**, then repeat with `examples/neutral.txt` imported and genuinely active. Don't count “Waiting for audio” as processing. Use the same gain and threshold settings for both, and verify neither capture clips. Export separate stereo 16-bit PCM WAV files at the same sample rate.
 - Run from the repository root:
 
 ```sh
